@@ -63,7 +63,9 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 /* quests */
 #quests{position:absolute;top:var(--st);right:var(--sr);width:272px;padding:12px 14px}
 #quests h3{margin:0 0 8px;font-family:var(--display);font-size:11px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);display:flex;justify-content:space-between;align-items:center}
-#quests h3 button{background:none;border:0;color:var(--muted);font-size:11px;padding:2px 4px;letter-spacing:.06em}
+#stats.collapsed>:not(.who):not(#sToggle){display:none}
+#quests h3 button,#sToggle{background:none;border:0;color:var(--muted);font-size:11px;padding:2px 4px;letter-spacing:.06em}
+#sToggle{position:absolute;top:4px;right:6px;padding:8px;line-height:1;font-family:var(--display);font-weight:700}
 #qList{list-style:none;margin:0;padding:0;display:grid;gap:7px}
 #qList li{display:grid;grid-template-columns:16px 1fr auto;gap:8px;align-items:start}
 #qList li .chk{width:14px;height:14px;border-radius:4px;border:2px solid var(--muted);margin-top:2px}
@@ -308,10 +310,16 @@ button.bc-st.sel{outline:2px dashed #2b1d2c;outline-offset:2px;box-shadow:0 0 0 
 #act{position:absolute;right:calc(var(--sr) + 8px);bottom:calc(var(--sb) + 30px);width:84px;height:84px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink);font-family:var(--display);font-weight:800;font-size:13px;touch-action:manipulation}
 
 @media (max-width:720px){
-  #stats{width:180px;padding:9px 10px;gap:6px}
+  #stats{box-sizing:border-box;width:calc((100% - var(--sl) - var(--sr) - 8px)*.56);max-width:230px;padding:9px 10px;gap:6px}
+  #stats .who{gap:7px}
+  .stat-grid{gap:4px}
+  .stat{padding-left:5px;padding-right:3px;min-width:0}
+  #sToggle{top:1px;right:2px}
   .stat b{font-size:13px}
-  .stat span{font-size:8px}
-  #quests{width:min(220px,46vw);padding:9px 10px}
+  .stat span{font-size:7.5px;letter-spacing:0}
+  #quests{box-sizing:border-box;width:calc((100% - var(--sl) - var(--sr) - 8px)*.44);max-width:240px;padding:9px 10px}
+  #quests h3{letter-spacing:0;font-size:9.5px}
+  #quests h3 button,#sToggle{font-size:10px;letter-spacing:0}
   #qList small{display:none}
   #help{display:none}
   #dialog{grid-template-columns:1fr;gap:6px;padding:12px 14px}
@@ -333,6 +341,7 @@ button.bc-st.sel{outline:2px dashed #2b1d2c;outline-offset:2px;box-shadow:0 0 0 
   <div id="labels"></div>
 
   <div id="stats" class="panel" hidden>
+    <button id="sToggle" aria-expanded="true" aria-label="Näita või peida sinu andmed">peida</button>
     <div class="who"><span class="lvl" id="lvl">1</span><div><b>Sina</b><small id="lvlTxt">Tase 1 · 0/100 XP</small></div></div>
     <div class="bar"><i id="xpBar"></i></div>
     <div class="stat-grid">
@@ -5802,6 +5811,7 @@ $('#act').addEventListener('click', () => {
   else if (S.mode === 'show') showPress();
   else if (S.mode === 'dialog') { if (dlg.shown < dlg.full.length) revealOpts(); else if (dlg.opts.length === 1) choose(0); }
 });
+$('#sToggle').onclick = e => { const c = $('#stats').classList.toggle('collapsed'), b = e.currentTarget; b.textContent = c ? 'näita' : 'peida'; b.setAttribute('aria-expanded', !c); b.blur(); };
 $('#qToggle').onclick = () => { const q = $('#quests'); q.classList.toggle('collapsed'); $('#qToggle').textContent = q.classList.contains('collapsed') ? 'näita' : 'peida'; };
 function toggleMute() { S.muted = !S.muted; $('#muteBtn').textContent = S.muted ? 'Heli: väljas' : 'Heli: sees'; }
 $('#muteBtn').onclick = toggleMute;
