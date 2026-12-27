@@ -459,7 +459,7 @@ button.bc-st.sel{outline:2px dashed #2b1d2c;outline-offset:2px;box-shadow:0 0 0 
       <div id="rpJoinBox">
         <label>Sinu hüüdnimi<input id="rpNick" maxlength="12" autocomplete="off"></label>
         <p class="tip">Teised mängijad näevad seda nime. Ära kirjuta oma perekonnanime.</p>
-        <label id="rpCodeRow" hidden>Sõbra kood (kui sul on)<input id="rpCode" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+        <label id="rpCodeRow" hidden>Sõbra kood (kui sul on)<input id="rpCode" maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
         <button class="btn" id="rpGo">Hakkan koos mängima</button>
       </div>
       <div id="rpOnBox"><div id="rpLinkBox" hidden><span>Kood: <b id="rpCodeTxt"></b></span><input id="rpLink" readonly aria-label="Kutse link"><button class="btn" id="rpShare">Kopeeri kutse link</button></div><h2>Kes on mängus?</h2><div id="rpList"></div><button class="btn ghost" id="rpStop">Lõpeta koos mängimine</button></div>
@@ -6361,80 +6361,95 @@ function rpResume() {
   else { rp.on = false; if (rp.invited) setTimeout(() => { if (S.mode === 'play') rpOpen(); }, 600); }
   rpButton(); rpPanel(true);
 }
-// ---- invite link: browsers talk to each other directly (WebRTC through PeerJS).
-// Everyone in a room only knows its code. Whoever claims the room's id first relays for the rest;
-// if that player leaves, the others race for the id again, so the room heals by itself.
-const RP_ABC = 'abcdefghjkmnpqrstuvwxyz23456789', RP_MAX = 7;
-const rpCode = v => { const c = String(v || '').toLowerCase().replace(/[^a-z0-9]/g, ''); return c.length === 6 ? c : ''; };
-const rpNewCode = () => [...crypto.getRandomValues(new Uint32Array(6))].map(n => RP_ABC[n % RP_ABC.length]).join('');
+// ---- invite link: players meet on public MQTT message relays over an ordinary secure websocket, so no network has to
+// allow direct connections and players never see each other's address. The relays only carry sealed messages: the room code
+// (in the link, never sent) is stretched into an AES key and an unguessable topic name. Two relays run side by side, so one may fail.
+const RP_ABC = 'abcdefghjkmnpqrstuvwxyz23456789', RP_MAX = 7, RP_RELAYS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const rpCode = v => { const c = String(v || '').toLowerCase().replace(/[^a-z0-9]/g, ''); return c.length === 10 ? c : ''; };
+const rpNewCode = () => [...crypto.getRandomValues(new Uint32Array(10))].map(n => RP_ABC[n % RP_ABC.length]).join('');
+const rpShowCode = c => c ? `${c.slice(0, 5)}-${c.slice(5)}`.toUpperCase() : '';
 const rpUrl = () => location.href.split('#')[0] + '#koos=' + S.rpCode;
-rp.invited = rpCode((location.hash.match(/koos=([a-z0-9]{6})/i) || [])[1]);
-let peerLib = null;
-function rpLoadPeer() {
-  return peerLib || (peerLib = new Promise((ok, no) => {
-    const e = document.createElement('script'); e.src = 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js';
-    e.integrity = 'sha512-iFU+yF1keEaLDC9HEwPfLMSRaS0unBHE14GEgx6pQKJXjp5v0tvX8xpfp2lgJ62XEjbYp/M5C3CAmej/PWXMyA=='; e.crossOrigin = 'anonymous';
-    e.onload = () => ok(window.Peer); e.onerror = () => { peerLib = null; e.remove(); no(new Error('peerjs')); }; document.head.append(e);
-  }));
-}
+const rpHex = b => [...b].map(v => v.toString(16).padStart(2, '0')).join('');
+rp.invited = rpCode((location.hash.match(/koos=([a-z0-9]+)/i) || [])[1]);
 function rpLinkStart(code) {
   if (rp.link) rp.link.stop();
-  const L = rp.link = rpMakeLink('girl-gym-' + code, rp.fresh); rp.fresh = false;
+  const L = rp.link = rpMakeLink(code);
   rp.room = L; rp.state = 'ok'; L.run();
 }
-function rpMakeLink(roomId, fresh) {
-  let peer = null, id = null, up = null, mine = {}, snap = [], dead = false, timer = 0, run = 0;
-  const conns = new Map(), others = new Map();
-  const redo = () => { snap = [{ peer: id || 'me', sameTab: true, kind: 'viewer', presence: mine }, ...[...others].map(([k, p]) => ({ peer: k, sameTab: false, kind: 'viewer', presence: p }))]; };
-  const put = (c, m) => { try { if (c.open) c.send(m); } catch (e) { /* closing */ } };
-  const all = (m, but) => { for (const c of conns.values()) if (c !== but) put(c, m); };
-  const fine = p => p && typeof p === 'object' && !Array.isArray(p) && JSON.stringify(p).length <= 4096;
-  const status = s => { if (L.status !== s) { L.status = s; rpPanel(true); rpButton(); } };
-  const clear = () => { clearTimeout(timer); const p = peer; peer = null; id = null; up = null; conns.clear(); others.clear(); redo(); if (p) try { p.destroy(); } catch (e) { /* already gone */ } };
-  const again = (host, ms) => { if (dead) return; clear(); status('seek'); const n = ++run; timer = setTimeout(() => { if (n === run) go(host); }, ms); };
-  async function go(host) {
-    const n = ++run, live = () => !dead && n === run;
-    let Peer; try { Peer = await rpLoadPeer(); } catch (e) { if (live()) { status('offline'); timer = setTimeout(() => go(host), 5000); } return; }
-    if (!live()) return;
-    const p = peer = host ? new Peer(roomId) : new Peer();
-    // a try that goes nowhere starts over
-    timer = setTimeout(() => { if (live() && (host ? !p.open : !up)) again(!host, 300); }, 12000);
-    p.on('error', e => {
-      if (!live()) return;
-      if (e.type === 'unavailable-id') { if (!L.ready) again(false, 400 + Math.random() * 600); }
-      else if (e.type === 'peer-unavailable') { if (!host && !up) again(true, Math.random() * 500); }
-      else if (e.type === 'browser-incompatible') { dead = true; status('no'); }
-      else if (!conns.size && !up && !p.open) { again(host, 3000); status('offline'); }
-    });
-    // losing the meeting server does not matter to friends already connected, but new ones need it
-    p.on('disconnected', () => { if (host && live()) setTimeout(() => { if (live() && !p.destroyed && p.disconnected) try { p.reconnect(); } catch (e) { /* next time */ } }, 2500); });
-    p.on('open', got => {
-      if (!live() || L.ready) return;
-      id = got; redo();
-      if (host) { L.ready = true; status('ready'); return; }
-      const c = p.connect(roomId, { reliable: true, serialization: 'json' });
-      c.on('open', () => { if (!live()) return; up = c; conns.set(roomId, c); c.seen = Date.now(); L.ready = true; put(c, { p: mine }); status('ready'); });
-      c.on('data', m => { if (!live() || !m) return; c.seen = Date.now(); if (typeof m.id === 'string' && m.id.length < 64 && m.id !== id && fine(m.p) && (others.has(m.id) || others.size < RP_MAX)) { others.set(m.id, m.p); redo(); } else if (typeof m.bye === 'string') { others.delete(m.bye); redo(); } else if (m.full) { dead = true; clear(); status('full'); } });
-      c.on('close', () => { if (live()) { L.ready = false; again(false, 300 + Math.random() * 900); } });
-    });
-    if (host) p.on('connection', c => {
-      const drop = () => { if (conns.get(c.peer) !== c) return; conns.delete(c.peer); others.delete(c.peer); redo(); all({ bye: c.peer }); };
-      c.on('open', () => {
-        if (!live()) return;
-        if (conns.size >= RP_MAX) { put(c, { full: 1 }); setTimeout(() => c.close(), 500); return; }
-        conns.set(c.peer, c); c.seen = Date.now(); put(c, { id, p: mine }); for (const [k, q] of others) put(c, { id: k, p: q });
-      });
-      c.on('data', m => { if (!live() || conns.get(c.peer) !== c || !m) return; c.seen = Date.now(); if (fine(m.p)) { others.set(c.peer, m.p); redo(); all({ id: c.peer, p: m.p }, c); } });
-      c.on('close', () => { if (live()) drop(); }); c.on('error', () => { if (live()) drop(); }); c.drop = drop;
-    });
+// a very small MQTT 3.1.1 client: connect, subscribe to one topic, send and receive, stay alive, come back after a drop
+function rpRelay(url, topic, onState, onData) {
+  const enc = new TextEncoder(), str = t => { const b = enc.encode(t); return [b.length >> 8, b.length & 255, ...b]; };
+  const pack = (type, ...parts) => {
+    let n = parts.reduce((m, p) => m + p.length, 0); const head = [type]; do { let b = n % 128; n = n >> 7; if (n) b |= 128; head.push(b); } while (n);
+    const out = new Uint8Array(head.length + parts.reduce((m, p) => m + p.length, 0)); let o = 0; for (const p of [head, ...parts]) { out.set(p, o); o += p.length; } return out;
+  };
+  let ws = null, up = false, dead = false, wait = 1000, heard = 0, buf = new Uint8Array(0), retry = 0;
+  const lost = w => { if (w !== ws) return; ws = null; if (up) { up = false; onState(); } try { w.close(); } catch (e) { /* closed */ } if (!dead) { retry = setTimeout(open, wait); wait = Math.min(15000, wait * 2); } };
+  function open() {
+    let w; try { w = ws = new WebSocket(url, 'mqtt'); } catch (e) { return; }
+    w.binaryType = 'arraybuffer'; buf = new Uint8Array(0); heard = Date.now();
+    w.onopen = () => w.send(pack(0x10, str('MQTT'), [4, 2, 0, 30], str('gg' + rpHex(crypto.getRandomValues(new Uint8Array(8))))));
+    w.onclose = w.onerror = () => lost(w);
+    w.onmessage = e => {
+      if (w !== ws || !(e.data instanceof ArrayBuffer)) return;
+      heard = Date.now(); const add = new Uint8Array(e.data), all = new Uint8Array(buf.length + add.length); all.set(buf); all.set(add, buf.length); buf = all;
+      for (;;) {
+        let n = 0, sh = 0, o = 1, more = true; while (more) { if (o >= buf.length) return; const b = buf[o++]; n |= (b & 127) << sh; sh += 7; more = b > 127; if (sh > 28 || n > 65536) { lost(w); return; } }
+        if (buf.length < o + n) return;
+        const type = buf[0] >> 4, body = buf.slice(o, o + n); buf = buf.slice(o + n);
+        if (type === 2) { if (body[1]) { lost(w); return; } w.send(pack(0x82, [0, 1], str(topic), [0])); }
+        else if (type === 9) { if (body[2] === 128) { lost(w); return; } up = true; wait = 1000; onState(); }
+        else if (type === 3) onData(body.slice(2 + (body[0] << 8 | body[1])));
+      }
+    };
   }
-  const beat = setInterval(() => {
-    for (const c of [...conns.values()]) { put(c, { k: 1 }); if (Date.now() - c.seen > 25000) { if (c === up) { L.ready = false; again(false, 300); } else { c.close(); if (c.drop) c.drop(); } } }
-  }, 4000);
+  open();
+  return {
+    get up() { return up; },
+    send: data => { if (up && ws.readyState === 1 && ws.bufferedAmount < 65536) ws.send(pack(0x30, str(topic), data)); },
+    beat: () => { if (!ws) return; if (Date.now() - heard > 45000) lost(ws); else if (up) ws.send(new Uint8Array([0xC0, 0])); },
+    stop: () => { dead = true; clearTimeout(retry); const w = ws; ws = null; up = false; if (w) try { w.close(); } catch (e) { /* closed */ } },
+  };
+}
+function rpMakeLink(code) {
+  const id = rpHex(crypto.getRandomValues(new Uint8Array(8))), others = new Map(), gone = new Set(), born = Date.now();
+  let mine = {}, snap = [], dead = false, key = null, relays = [], seq = 0, dirty = false, sentAt = 0, busy = false, bye = null, readyAt = 0;
+  const redo = () => { snap = [{ peer: id, sameTab: true, kind: 'viewer', presence: mine }, ...[...others].map(([k, o]) => ({ peer: k, sameTab: false, kind: 'viewer', presence: o.p }))]; };
+  const status = s => { if (L.status !== s) { L.status = s; rpPanel(true); rpButton(); } };
+  const state = () => { if (dead) return; const on = relays.some(r => r.up); if (on) { if (!readyAt) readyAt = Date.now(); dirty = true; sentAt = 0; status('ready'); } else status(Date.now() - born > 12000 ? 'offline' : 'seek'); };
+  const seal = async o => { const iv = crypto.getRandomValues(new Uint8Array(12)), c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(o)))), out = new Uint8Array(12 + c.length); out.set(iv); out.set(c, 12); return out; };
+  const hear = async data => {
+    if (dead || data.length < 30 || data.length > 6000) return;
+    let m; try { m = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.slice(0, 12) }, key, data.slice(12)))); } catch (e) { return; } // not from this room
+    if (dead || !m || typeof m.i !== 'string' || !/^[0-9a-f]{16}$/.test(m.i) || m.i === id) return;
+    if (m.b) { gone.add(m.i); if (others.delete(m.i)) redo(); return; }
+    const o = others.get(m.i);
+    if (gone.has(m.i) || !Number.isSafeInteger(m.s) || (o && m.s <= o.s) || !m.p || typeof m.p !== 'object' || Array.isArray(m.p)) return; // the second relay brings everything twice
+    if (!o) { if (others.size > RP_MAX) return; dirty = true; sentAt = 0; }
+    others.set(m.i, { p: m.p, s: m.s, at: Date.now() }); redo();
+    if (others.size > RP_MAX && Date.now() - readyAt < 6000) { L.stop(); others.clear(); redo(); status('full'); }
+  };
+  const tick = setInterval(async () => {
+    const now = Date.now(); for (const [k, o] of others) if (now - o.at > 20000) { others.delete(k); redo(); }
+    if (!key || busy || !mine.n || !relays.some(r => r.up)) return;
+    if (now - sentAt < (dirty && others.size ? 0 : 2000)) return;
+    busy = true; dirty = false; sentAt = now;
+    try { const d = await seal({ i: id, s: ++seq, p: mine }); if (!dead) relays.forEach(r => r.send(d)); } catch (e) { /* next time */ }
+    busy = false;
+  }, 140);
+  const beat = setInterval(() => { relays.forEach(r => r.beat()); state(); }, 10000);
   const L = {
-    status: 'seek', ready: false, peers: () => snap, run: () => go(!!fresh),
-    presence: async patch => { mine = { ...mine }; for (const k in patch) if (patch[k] === null) delete mine[k]; else mine[k] = patch[k]; redo(); if (up) put(up, { p: mine }); else if (id) all({ id, p: mine }); },
-    stop: () => { dead = true; run++; clearInterval(beat); clear(); },
+    status: 'seek', peers: () => snap,
+    run: async () => {
+      if (!window.crypto || !crypto.subtle || !window.WebSocket) { status('no'); return; }
+      const enc = new TextEncoder(), base = await crypto.subtle.importKey('raw', enc.encode(code), 'PBKDF2', false, ['deriveBits']);
+      const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode('girl-gym-koos-v1'), iterations: 250000 }, base, 384));
+      key = await crypto.subtle.importKey('raw', bits.slice(0, 32), 'AES-GCM', false, ['encrypt', 'decrypt']);
+      bye = await seal({ i: id, b: 1 }); // sealed in advance: there is no time for it while the page closes
+      if (!dead) relays = RP_RELAYS.map(u => rpRelay(u, 'girlgym/' + rpHex(bits.slice(32)), state, hear));
+    },
+    presence: async patch => { mine = { ...mine }; for (const k in patch) if (patch[k] === null) delete mine[k]; else mine[k] = patch[k]; dirty = true; redo(); },
+    stop: () => { if (dead) return; dead = true; clearInterval(tick); clearInterval(beat); if (bye) relays.forEach(r => r.send(bye)); relays.forEach(r => r.stop()); },
   };
   redo(); return L;
 }
@@ -6448,7 +6463,7 @@ async function rpShare() {
 function rpEvent(type, to, arg = 0) { rp.ev = [...rp.ev, [++rp.evId, type, to, arg]].slice(-5); rp.sendT = 0; }
 function rpJoin(name) {
   if (rp.mode === 'link') {
-    const c = rpCode($('#rpCode').value); rp.fresh = !c; S.rpCode = c || rpNewCode(); rp.invited = '';
+    const c = rpCode($('#rpCode').value); S.rpCode = c || rpNewCode(); rp.invited = '';
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* not allowed here */ }
     rpLinkStart(S.rpCode);
   }
@@ -6532,8 +6547,12 @@ function updateReal(dt, t) {
     const far = came || Math.hypot(x - c.position.x, z - c.position.z) > 5, f = far ? 1 : 1 - Math.exp(-dt * 11);
     c.position.x += (x - c.position.x) * f; c.position.y += (y - c.position.y) * f; c.position.z += (z - c.position.z) * f;
     c.rotation.x += (rx - c.rotation.x) * f; c.rotation.y = lerpAngle(c.rotation.y, ry, f);
-    c.userData.move = mv; c.userData.wph += dt * 8 * mv;
-    applyPose(c, g.cur, dt, 20);
+    const went = far ? 0 : Math.hypot(c.position.x - g.wx, c.position.z - g.wz) / Math.max(dt, .001); g.wx = c.position.x; g.wz = c.position.z;
+    g.sp = (g.sp || 0) + ((went < 12 ? went : 0) - (g.sp || 0)) * (1 - Math.exp(-dt * 7));
+    // walking is played here from the speed; every other pose comes from the friend
+    const walks = mv > .3 && g.sp > .8 && Math.abs(rx) < .3 && y > -.3 && !q.d.h;
+    c.userData.move = mv; c.userData.wph += dt * (walks ? g.sp * 2.5 : 8 * mv);
+    applyPose(c, walks ? pose(g.sp > 4.2 ? 'run' : 'walk', c, t) : g.cur, dt, walks ? 18 : 14);
     const h = q.d.h;
     if (S.loc === 'stable' && Array.isArray(h) && h.length === 7 && h.every(v => typeof v === 'number' && isFinite(v))) {
       if (!g.horse) { g.horse = makeHorse('#ffffff', '#ffffff'); g.horse.tack.visible = g.horse.br.visible = true; }
@@ -6676,13 +6695,13 @@ function rpInviteBar() {
 }
 function rpButton() {
   const n = rp.list.length; $('#rpBtn').classList.toggle('live', rp.on);
-  $('#rpBtnTxt').textContent = rp.on ? (n ? `Päris sõbrad: ${n} mängus` : rp.link && rp.link.status !== 'ready' ? 'Ühendan...' : 'Ootan päris sõpru...') : n ? `Päris sõbrad: ${n} ootab!` : 'Päris sõbrad';
+  $('#rpBtnTxt').textContent = rp.on ? (n ? `Päris sõbrad: ${n} mängus` : rp.link && rp.link.status === 'offline' ? 'Ühendust ei saa' : rp.link && rp.link.status !== 'ready' ? 'Ühendan...' : 'Ootan päris sõpru...') : n ? `Päris sõbrad: ${n} ootab!` : 'Päris sõbrad';
 }
 function rpOpen() {
   if (S.mode === 'dialog') closeDialog();
   if (S.mode !== 'play') { toast('Lõpeta enne see, mida sa praegu teed.', ''); return; }
   for (const k in keys) keys[k] = false;
-  S.mode = 'real'; $('#prompt').hidden = true; $('#real').hidden = false; $('#rpNick').value = S.nick || ''; $('#rpCode').value = (rp.invited || '').toUpperCase(); rpPanel();
+  S.mode = 'real'; $('#prompt').hidden = true; $('#real').hidden = false; $('#rpNick').value = S.nick || ''; $('#rpCode').value = rpShowCode(rp.invited); rpPanel();
 }
 function rpClose() { $('#real').hidden = true; if (S.mode === 'real') S.mode = 'play'; if (document.activeElement) document.activeElement.blur(); }
 function rpPanel(auto) {
@@ -6692,8 +6711,8 @@ function rpPanel(auto) {
   $('#rpCodeRow').hidden = !link; $('#rpLinkBox').hidden = !link; $('#rpHowLink').hidden = !link; $('#rpHowClaude').hidden = link;
   $('#rpState').textContent = rp.state === 'wait' ? 'Otsin ühendust...' : rp.state === 'none' ? 'Praegu ei saa ühendust. Ava mäng oma lingilt ja logi sisse, siis see töötab. Üksi saad ikka edasi mängida.'
     : !rp.on ? (link ? (rp.invited ? 'Sind kutsuti mängima! Vali hüüdnimi ja hakkame pihta.' : 'Vali hüüdnimi. Siis saad lingi, mille sõbrale saata.') : 'Ühendus on olemas! Vali endale hüüdnimi.')
-    : st === 'offline' ? 'Ühendust ei saa. Kontrolli internetti, proovin ise uuesti...' : st === 'no' ? 'See brauser ei oska koos mängida. Proovi Chrome\'i, Safarit või Edge\'i.' : st === 'full' ? 'See mäng on juba täis. Kokku saab mängida kaheksakesi.' : st === 'seek' ? 'Ühendan...' : `Oled mängus nimega ${S.nick}.`;
-  if (link && rp.on) { $('#rpCodeTxt').textContent = S.rpCode.toUpperCase(); $('#rpLink').value = rpUrl(); }
+    : st === 'offline' ? 'Ühendust ei saa. Kontrolli internetti või proovi teist võrku. Proovin ise uuesti...' : st === 'no' ? 'See brauser ei oska koos mängida. Proovi Chrome\'i, Safarit või Edge\'i.' : st === 'full' ? 'See mäng on juba täis. Kokku saab mängida kaheksakesi.' : st === 'seek' ? 'Ühendan...' : `Oled mängus nimega ${S.nick}.`;
+  if (link && rp.on) { $('#rpCodeTxt').textContent = rpShowCode(S.rpCode); $('#rpLink').value = rpUrl(); }
   const box = $('#rpList'); box.textContent = '';
   for (const q of rp.list) {
     const row = document.createElement('div'), who = document.createElement('div'), b = document.createElement('b'), s = document.createElement('small');
@@ -6709,7 +6728,7 @@ $('#rpBtn').onclick = e => { e.currentTarget.blur(); rpOpen(); };
 $('#rpX').onclick = rpClose;
 $('#rpShare').onclick = rpShare;
 $('#rpLink').onclick = e => e.currentTarget.select();
-$('#rpGo').onclick = () => { const n = rpName($('#rpNick').value); if (!n) { $('#rpNick').focus(); $('#rpState').textContent = 'Kirjuta enne hüüdnimi!'; return; } if (rp.mode === 'link' && $('#rpCode').value.trim() && !rpCode($('#rpCode').value)) { $('#rpCode').focus(); $('#rpState').textContent = 'Selles koodis on viga. Koodis on kuus tähte või numbrit.'; return; } rpJoin(n); rpPanel(); rpButton(); };
+$('#rpGo').onclick = () => { const n = rpName($('#rpNick').value); if (!n) { $('#rpNick').focus(); $('#rpState').textContent = 'Kirjuta enne hüüdnimi!'; return; } if (rp.mode === 'link' && $('#rpCode').value.trim() && !rpCode($('#rpCode').value)) { $('#rpCode').focus(); $('#rpState').textContent = 'Selles koodis on viga. Koodis on kümme tähte või numbrit.'; return; } rpJoin(n); rpPanel(); rpButton(); };
 $('#rpStop').onclick = () => { rpLeave(); rpPanel(); rpButton(); };
 $('#real').addEventListener('pointerdown', e => { if (e.target.id === 'real') rpClose(); });
 for (const b of document.querySelectorAll('#rpBar button')) b.onclick = () => { b.blur(); rpDo(b.dataset.k); };
