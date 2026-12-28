@@ -3516,7 +3516,11 @@ function wakeGuests() {
 }
 
 // ---------------------------------------------------------------- the stable
-const STABLE = { hw: 26, hd: 17 };
+const STABLE = { hw: 26, hd: 17, back: 30 };
+// the barn stands behind the paddock: stalls along its back wall, an aisle in front of them, one door to the paddock and one to the path
+const BARN = { x0: -22.15, x1: 12.85, z0: -29.2, z1: -19.5 }, PADDOCK = { x0: -22, x1: 1, z1: -9.4 }, LANE = -22.9, GATE_X = -10, DOOR_X = 4.5;
+const inBarn = p => p.z < BARN.z1 && p.x > BARN.x0 && p.x < BARN.x1;
+const inField = p => p.z >= BARN.z1 && p.z < PADDOCK.z1 && p.x > PADDOCK.x0 && p.x < PADDOCK.x1;
 const stableScene = new THREE.Scene(), stableCols = [], stableTrees = [];
 stableScene.background = new THREE.Color(0xa8d8f0); stableScene.fog = new THREE.Fog(0xa8d8f0, 55, 125);
 const COATS = [['#e8c48a', 'Kuldne'], ['#8a5a3b', 'Pruun'], ['#b5603a', 'Punakas'], ['#f3efe8', 'Valge'], ['#9aa0aa', 'Hall'], ['#3a2c2a', 'Must']];
@@ -3530,18 +3534,44 @@ const HORSES = [
 ];
 // every horse there is; a stall holds one of them or stands free. The first four live here from the start
 const STEEDS = {
-  my: { price: 40 },
-  pipar: { name: 'Pipar', coat: '#8a5a3b', mane: '#2b1d18', price: 30, about: 'Rahulik ja sõbralik.' },
-  tuuli: { name: 'Tuuli', coat: '#f3efe8', mane: '#c9ccd4', price: 35, about: 'Kerge nagu tuul.' },
-  kastan: { name: 'Kastan', coat: '#b5603a', mane: '#f7ead0', price: 35, about: 'Julge ja uudishimulik.' },
-  pahkel: { name: 'Pähkel', coat: '#8a5a3b', mane: '#f7ead0', price: 25, about: 'Väga rahulik. Talle meeldib, kui teda kõrva tagant sügatakse.' },
-  hobe: { name: 'Hõbe', coat: '#9aa0aa', mane: '#f3efe8', price: 35, about: 'Tark hobune, kes tunneb oma nime.' },
-  marja: { name: 'Marja', coat: '#b5603a', mane: '#ff8fb3', price: 40, about: 'Rõõmus ja mänguhimuline.' },
-  safiir: { name: 'Safiir', coat: '#9aa0aa', mane: '#5aa0f0', price: 45, about: 'Tema lakk on sinine nagu taevas.' },
-  paike: { name: 'Päike', coat: '#e8c48a', mane: '#ffd75e', price: 50, about: 'Särab kaugele ja on alati heas tujus.' },
-  tahesadu: { name: 'Tähesadu', coat: '#3a2c2a', mane: '#a998ff', price: 55, about: 'Must nagu öö, lakk lilla nagu õhtutaevas.' },
-  roosi: { name: 'Roosi', coat: '#f3efe8', mane: '#ff8fb3', price: 60, about: 'Lumivalge hobune roosa lakaga. Tõeline printsessihobune!' },
+  my: { sex: 't', price: 40 },
+  pipar: { sex: 'p', name: 'Pipar', coat: '#8a5a3b', mane: '#2b1d18', price: 30, about: 'Rahulik ja sõbralik.' },
+  tuuli: { sex: 't', name: 'Tuuli', coat: '#f3efe8', mane: '#c9ccd4', price: 35, about: 'Kerge nagu tuul.' },
+  kastan: { sex: 'p', name: 'Kastan', coat: '#b5603a', mane: '#f7ead0', price: 35, about: 'Julge ja uudishimulik.' },
+  pahkel: { sex: 'p', name: 'Pähkel', coat: '#8a5a3b', mane: '#f7ead0', price: 25, about: 'Väga rahulik. Talle meeldib, kui teda kõrva tagant sügatakse.' },
+  hobe: { sex: 'p', name: 'Hõbe', coat: '#9aa0aa', mane: '#f3efe8', price: 35, about: 'Tark hobune, kes tunneb oma nime.' },
+  marja: { sex: 't', name: 'Marja', coat: '#b5603a', mane: '#ff8fb3', price: 40, about: 'Rõõmus ja mänguhimuline.' },
+  safiir: { sex: 'p', name: 'Safiir', coat: '#9aa0aa', mane: '#5aa0f0', price: 45, about: 'Tema lakk on sinine nagu taevas.' },
+  paike: { sex: 't', name: 'Päike', coat: '#e8c48a', mane: '#ffd75e', price: 50, about: 'Särab kaugele ja on alati heas tujus.' },
+  tahesadu: { sex: 't', name: 'Tähesadu', coat: '#3a2c2a', mane: '#a998ff', price: 55, about: 'Must nagu öö, lakk lilla nagu õhtutaevas.' },
+  roosi: { sex: 't', name: 'Roosi', coat: '#f3efe8', mane: '#ff8fb3', price: 60, about: 'Lumivalge hobune roosa lakaga. Tõeline printsessihobune!' },
 };
+// 't' is a girl, 'p' a boy; S.sex holds the few that differ from the catalogue (a horse who already was a mother stays a girl)
+const sexOf = k => (S.sex && S.sex[k]) || (steed(k) || {}).sex || 't';
+const sexTxt = k => sexOf(k) === 'p' ? 'Poiss' : 'Tüdruk';
+// the box for mares who are expecting: she lives there until the foal is born and stays with it for its first day
+const MAT_X = 9.9; let matTex = null;
+function matId() {
+  const w = S.foalWait, m = w && w.mom && HORSES.find(h => S.stalls[h.id] === w.mom);
+  if (m) return m.id;
+  const b = !w && HORSES.find(h => { const k = S.stalls['v_' + h.id]; return k && S.stalls[h.id] && S.foals[k] && S.foals[k].born === S.day; }); return b ? b.id : null;
+}
+function updateMat() {
+  const id = matId(), dx = i => i === id ? MAT_X - HORSES.find(h => h.id === i).x : 0, moved = new Set();
+  for (const h of horses) { const b = baseOf(h.id), x = HORSES.find(q => q.id === b).x + dx(b) - (h.hz ? 1.15 : 0); if (h.x !== x) { h.x = x; moved.add(b); } }
+  for (const a of [...CARED, ...PILES]) { if (a.id === 'villu') continue; if (a.x0 === undefined) a.x0 = a.x; a.x = a.x0 + dx(a.id); }
+  for (const i in hayHeaps) if (i !== 'villu') hayHeaps[i].position.x = CARED.find(a => a.id === i).x;
+  pileMeshes.forEach((m, i) => m.g.position.x = PILES[i].x);
+  if (S.loc === 'stable') for (const b of moved) if (!S.outside.includes(b)) sendHorse(b, false, .5);
+  drawMat();
+}
+function drawMat() {
+  if (!matTex) return;
+  const g = matTex.userData.ctx, id = matId(), kid = id && !S.foalWait ? S.stalls['v_' + id] : null, n = id && !isLost(id) ? herdName(S.stalls[id]) : '';
+  g.fillStyle = '#8a3f5c'; g.fillRect(0, 0, 640, 150); g.strokeStyle = '#ffd3e0'; g.lineWidth = 6; g.strokeRect(8, 8, 624, 134);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff3f7'; g.font = '800 46px Unbounded, Arial Black, sans-serif'; g.fillText('VARSAOOTEL EMAD', 320, 52, 590);
+  g.fillStyle = '#ffd3e0'; g.font = '700 34px "Nunito Sans", sans-serif'; g.fillText(!n ? 'Praegu vaba' : kid ? `${n} ja ${herdName(kid)}` : `${n} ootab varssa`, 320, 106, 590); matTex.needsUpdate = true;
+}
 // foals: S.foals keeps every one born here, S.foalWait the one that is on its way
 const GROW_DAYS = 4, FOAL_DAYS = 2, FOAL_MANES = ['#ff8fb3', '#5aa0f0', '#a998ff', '#7fd6c0', '#ffd75e'];
 const steed = k => typeof k !== 'string' ? null : Object.hasOwn(STEEDS, k) ? STEEDS[k] : S.foals && Object.hasOwn(S.foals, k) ? S.foals[k] : null;
@@ -3550,12 +3580,12 @@ const isFoal = k => !!k && foalAge(k) < GROW_DAYS;
 const isColor = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 function cleanFoals() {
   const out = {}, src = S.foals && typeof S.foals === 'object' ? S.foals : {};
-  for (const k of Object.keys(src)) { const f = src[k]; if (!/^f\d{1,5}$/.test(k) || !f || !isColor(f.coat) || !isColor(f.mane)) continue; const by = Array.isArray(f.by) ? f.by.slice(0, 2).map(n => String(n).slice(0, 14)) : []; out[k] = { name: (typeof f.name === 'string' && f.name.trim().slice(0, 14)) || 'Varss', named: !!f.named, coat: f.coat, mane: f.mane, born: Number.isInteger(f.born) ? Math.min(f.born, S.day) : S.day, by, price: 30, about: by.length === 2 ? `Sündis sinu tallis. Tema vanemad on ${by[0]} ja ${by[1]}.` : 'Sündis sinu tallis.' }; }
+  for (const k of Object.keys(src)) { const f = src[k]; if (!/^f\d{1,5}$/.test(k) || !f || !isColor(f.coat) || !isColor(f.mane)) continue; const by = Array.isArray(f.by) ? f.by.slice(0, 2).map(n => String(n).slice(0, 14)) : []; out[k] = { name: (typeof f.name === 'string' && f.name.trim().slice(0, 14)) || 'Varss', named: !!f.named, sex: f.sex === 'p' || f.sex === 't' ? f.sex : +k.slice(1) % 2 ? 't' : 'p', coat: f.coat, mane: f.mane, born: Number.isInteger(f.born) ? Math.min(f.born, S.day) : S.day, by, price: 30, about: by.length === 2 ? `Sündis sinu tallis. Tema vanemad on ${by[0]} ja ${by[1]}.` : 'Sündis sinu tallis.' }; }
   S.foals = out;
   const w = S.foalWait; if (w && !(Number.isInteger(w.ready) && isColor(w.coat) && isColor(w.mane) && Array.isArray(w.by))) S.foalWait = null;
 }
 const START_STALLS = { my: 'my', pipar: 'pipar', tuuli: 'tuuli', kastan: 'kastan', boks5: null, boks6: null };
-const FOAL_SLOTS = HORSES.map(h => ({ id: 'v_' + h.id, x: h.x - 1.15, hz: -10.75 }));
+const FOAL_SLOTS = HORSES.map(h => ({ id: 'v_' + h.id, x: h.x - 1.15, hz: -25.75 }));
 const baseOf = id => id.startsWith('v_') ? id.slice(2) : id; // a foal is looked after together with its mother
 const homeZ = h => h.hz || STALL_Z;
 const nursing = id => S.stalls[id] && S.stalls['v_' + id];
@@ -3572,18 +3602,21 @@ function cleanStalls() {
   }
   if (!seen.size) Object.assign(out, START_STALLS);
   S.stalls = out;
+  const sx = S.sex && typeof S.sex === 'object' ? S.sex : {}; S.sex = {}; for (const k in STEEDS) if (sx[k] === 't' || sx[k] === 'p') S.sex[k] = sx[k];
+  for (const k of [S.foalWait && S.foalWait.mom, ...HORSES.map(h => isFoal(out['v_' + h.id]) && out[h.id])]) if (steed(k) && sexOf(k) === 'p') { if (S.foals[k]) S.foals[k].sex = 't'; else S.sex[k] = 't'; }
+  const ids = HORSES.map(h => h.id); S.outside = Array.isArray(S.outside) ? ids.filter(id => S.outside.includes(id)) : ids; // stalls whose horse is out in the paddock
   const sold = S.sold && typeof S.sold === 'object' ? S.sold : {}, keep = {};
   for (const k in sold) if (steed(k) && !Object.values(out).includes(k) && sold[k]) keep[k] = { price: clamp(Math.round(+sold[k].price) || steed(k).price, 5, 120), b: clamp(+sold[k].b || 0, 0, 100) };
   S.sold = keep;
 }
 function applyStalls() {
   cleanStalls();
-  for (const h of horses) { const k = S.stalls[h.id], d = k && steed(k); h.key = k; h.own = k === 'my'; h.name = d ? d.name : ''; if (d && !h.own) { h.coat = d.coat; h.mane = d.mane; } h.el.querySelector('small').textContent = h.own ? 'Sinu hobune' : foalTxt(k); refreshHorse(h); }
-  showLost();
+  for (const h of horses) { const k = S.stalls[h.id], d = k && steed(k); h.key = k; h.own = k === 'my'; h.name = d ? d.name : ''; if (d && !h.own) { h.coat = d.coat; h.mane = d.mane; } h.el.querySelector('small').textContent = h.own ? ownTxt() : foalTxt(k); refreshHorse(h); }
+  showLost(); updateMat();
 }
 const isGone = id => id !== 'villu' && (isLost(baseOf(id)) || !S.stalls || !S.stalls[id] || !S.stalls[baseOf(id)]);
 const ownHorse = () => horses.find(h => h.own && !isGone(h.id));
-const STALL_Z = -11.4, HORSE_LINES = ['Ihahaa!', 'Pfrrr!', 'Nohh?', 'Ihahahaa!'];
+const STALL_Z = -26.4, HORSE_LINES = ['Ihahaa!', 'Pfrrr!', 'Nohh?', 'Ihahahaa!'];
 const horses = [], hurdles = [];
 let lamb = null;
 const horseById = id => horses.find(h => h.id === id);
@@ -3650,14 +3683,89 @@ function animHorse(h, dt, t) {
 function drawStallSign(h) {
   if (!h.signTex) return;
   const g = h.signTex.userData.ctx, n = horseName(h);
-  g.fillStyle = '#5a3a26'; g.fillRect(0, 0, 400, 90); g.strokeStyle = '#ffe2b0'; g.lineWidth = 5; g.strokeRect(7, 7, 386, 76);
+  g.fillStyle = '#5a3a26'; g.fillRect(0, 0, 400, 140); g.strokeStyle = '#ffe2b0'; g.lineWidth = 5; g.strokeRect(7, 7, 386, 126);
   g.fillStyle = '#ffe9c8'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 42px Unbounded, Arial Black, sans-serif';
-  g.fillText(n.toUpperCase(), 200, 48, 360); h.signTex.needsUpdate = true;
+  g.fillText(n.toUpperCase(), 200, h.key ? 48 : 72, 360);
+  if (h.key) { const b = sexOf(h.key) === 'p'; g.fillStyle = b ? '#9fd0ff' : '#ffb3cd'; g.font = '800 36px "Nunito Sans", sans-serif'; g.fillText(b ? 'Poiss' : 'Tüdruk', 200, 98, 360); }
+  h.signTex.needsUpdate = true;
 }
 function railFence(x0, z0, x1, z1) {
   const len = Math.hypot(x1 - x0, z1 - z0), n = Math.round(len / 2.6), g = group((x0 + x1) / 2, 0, (z0 + z1) / 2, -Math.atan2(z1 - z0, x1 - x0));
   for (let i = 0; i <= n; i++) box(.13, 1.2, .13, C.white, -len / 2 + i * len / n, .6, 0, g);
   for (const y of [.5, 1.0]) box(len, .1, .06, C.white, 0, y, 0, g);
+}
+const barnParts = {}, stayIn = new Set(); // stayIn: stalls that are not opened this morning (a newborn foal, a foal that is moving out)
+function updateBarn() {
+  const c = camera.position, B = BARN, inn = inBarn(player.char.position), cut = inn || c.z < B.z1 + 1, g = barnParts;
+  g.roof.visible = !cut; g.front.visible = inn ? c.z < B.z1 : !cut; g.back.visible = !cut || c.z > B.z0; g.left.visible = !cut || c.x > B.x0; g.right.visible = !cut || c.x < B.x1;
+}
+const isOut = h => !isGone(h.id) && S.outside.includes(baseOf(h.id));
+const atHome = h => h.g.position.x === h.x && h.g.position.z === homeZ(h);
+function fieldSpot(h) {
+  const mom = h.hz && horses.find(q => q.id === baseOf(h.id)), near = mom && isOut(mom) && isFoal(h.key) ? mom.spot : null; let s = null;
+  for (let i = 0; i < 16; i++) {
+    s = near ? [clamp(near[0] + (i % 2 ? 1.5 : -1.5), -21, 0), clamp(near[1] + Math.random() - .5, -17.4, -10.8)] : [-20.6 + Math.random() * 20.2, -17.2 + Math.random() * 6.2];
+    if (Math.abs(s[0] - GATE_X) < 2 && i < 15) continue; // the way from the gate to the barn stays free
+    if (near && i > 1 || horses.every(q => q === h || !isOut(q) || Math.hypot(((q.spot || [q.g.position.x])[0]) - s[0], ((q.spot || [0, q.g.position.z])[1]) - s[1]) > 2.6)) break;
+  }
+  return h.spot = s;
+}
+function routeOut(h) {
+  const p = h.g.position, r = inBarn(p) ? [[p.x, LANE], [GATE_X, LANE], [GATE_X, -17.4]] : inField(p) ? [] : [...(p.z < -8.4 ? [[DOOR_X, -7.7]] : []), [GATE_X, -7.7], [GATE_X, -11]];
+  return [...r, fieldSpot(h)];
+}
+function routeIn(h) {
+  const p = h.g.position, r = inBarn(p) ? [[p.x, LANE]] : inField(p) ? [[GATE_X, -17.4], [GATE_X, LANE]] : [...(p.z > -8.4 ? [[DOOR_X, -7.7]] : []), [DOOR_X, LANE]];
+  return [...r, [h.x, LANE], [h.x, homeZ(h)]];
+}
+// a horse (and her foal) walks out to the paddock or home to its own stall
+function sendHorse(id, out, wait = 0) {
+  id = baseOf(id); S.outside = S.outside.filter(x => x !== id); if (out) S.outside.push(id);
+  for (const h of horses) { if (baseOf(h.id) !== id || isGone(h.id) || h === ride) continue; if (out ? inField(h.g.position) : atHome(h)) { if (!out) h.path = null; continue; } h.path = out ? routeOut(h) : routeIn(h); h.goal = out ? 'field' : 'stall'; h.turnHome = false; h.waitSee = false; h.walkAt = clock.elapsedTime + wait + (h.hz ? .7 : 0); }
+}
+function putHome(id) { S.outside = S.outside.filter(x => x !== id); for (const h of horses) if (baseOf(h.id) === id && h !== ride) { h.g.position.set(h.x, 0, homeZ(h)); h.g.rotation.set(0, 0, 0); h.v = h.y = h.vy = 0; h.path = null; h.turnHome = false; } }
+// Merike opens the stalls every morning
+function morningOut() { updateMat(); const m = matId(); if (m) stayIn.add(m); S.outside = HORSES.map(h => h.id).filter(id => !stayIn.has(id)); stayIn.clear(); }
+function openBell() {
+  const all = HORSES.filter(h => !isGone(h.id)).map(h => horseById(h.id)), out = all.filter(isOut).length, go = o => { let i = 0; for (const h of all) if (o !== isOut(h) || !o && !atHome(h) || o && !inField(h.g.position)) sendHorse(h.id, o, .3 + .9 * i++); saveLocal(); };
+  openSign('Tallikell', 'Kling-klong!', '#c98a2b', 'K', node(`Hobused tunnevad seda kella hästi. Koplis on praegu ${out} ja boksides ${all.length - out} hobust. Mida nad teevad?`, [
+    ...(out < all.length ? [['Kõik suurde koplisse!', () => { go(true); beep([880, 1175, 880], .16, 'sine', .06); toast('Hobused jooksevad suurde koplisse!', 'mint'); return null; }]] : []),
+    ...(out ? [['Kõik oma boksi!', () => { go(false); beep([1175, 880, 660], .16, 'sine', .06); toast('Iga hobune läheb oma boksi.', 'mint'); return null; }]] : []),
+    ['Ei midagi'],
+  ]));
+}
+function roam(h, dt, t) {
+  if (h.path || h === ride || !h.g.visible || !isOut(h) || !inField(h.g.position)) return;
+  h.v = 0; const p = h.g.position;
+  for (const q of horses) if (q !== h && q.g.visible && q !== ride && !q.path && inField(q.g.position)) { const dx = p.x - q.g.position.x, dz = p.z - q.g.position.z, d = Math.hypot(dx, dz), gap = 1.5; if (d < gap && d > .01) { p.x = clamp(p.x + dx / d * (gap - d) * dt * 2, -21, 0); p.z = clamp(p.z + dz / d * (gap - d) * dt * 2, -17.6, -10.4); } }
+  if (t < (h.grazeAt || 0) || S.mode === 'horse' && h === panelHorse) return;
+  h.path = [fieldSpot(h)]; h.goal = 'graze'; h.walkAt = t;
+}
+// ---- gates: two leaves that swing open for anyone who comes close and shut again behind them
+const gates = [];
+function addGate(x, z, w, dir, h = 1.25) { // dir: the side the leaves swing to, -1 is further into the barn
+  const lw = w / 2 - .04, leaves = [-1, 1].map(e => {
+    const g = group(x + e * w / 2, 0, z), at = -e * lw / 2;
+    for (const y of [.22, h * .62, h]) box(lw, .1, .06, C.white, at, y, 0, g);
+    for (const q of [.05, lw - .05]) box(.1, h, .07, C.white, -e * q, h / 2 + .08, 0, g);
+    const d = box(Math.hypot(lw, h - .25), .08, .04, C.coral, at, (h + .2) / 2, 0, g); d.rotation.z = -e * Math.atan2(h - .25, lw);
+    sph(.06, M(0xffc94a, { r: .3, m: .6 }), -e * (lw - .05), h * .8, .06, g, false);
+    return { g, e };
+  });
+  gates.push({ x, z, w, dir, leaves, k: 0, open: false });
+}
+function updateGates(dt, t) {
+  const pp = player.char.position, by = [];
+  for (const h of horses) if (h === ride || h.g.visible && h.path && h.goal !== 'graze' && !h.waitSee && t >= h.walkAt - .4) by.push([h.g.position, 2.7]);
+  for (const r of riders) by.push([r.h.g.position, 2.7]);
+  for (const q of rp.girls.values()) if (q.here) by.push([q.ch.position, 1.6]);
+  if (!ride) by.push([pp, 1.5]);
+  for (const g of gates) {
+    const open = by.some(([p, r]) => Math.abs(p.x - g.x) < g.w / 2 + .1 && Math.abs(p.z - g.z) < r);
+    if (open !== g.open) { g.open = open; if (Math.hypot(pp.x - g.x, pp.z - g.z) < 5) beep(open ? [210, 250] : [190, 120], .06, 'triangle', .025); }
+    g.k += ((open ? 1 : 0) - g.k) * (1 - Math.exp(-dt * (open ? 9 : 4)));
+    for (const l of g.leaves) l.g.rotation.y = l.e * g.dir * g.k * 1.5;
+  }
 }
 function buildStable() {
   outdoorLights(0xcfeaff, 0x6a8a4a);
@@ -3667,37 +3775,76 @@ function buildStable() {
   const std = map => new THREE.MeshStandardMaterial({ map, roughness: 1, color: 0xd8cfc0 });
   flat(33, 15.5, 2, 5.4, std(speckTex('#d8bd8c', ['#c9ab78', '#e6cfa4', '#bf9f6a'], [16, 8], false)), .012);
   flat(34, 3.6, -8, -6.6, std(speckTex('#b89a70', ['#a88860', '#c9ac84', '#9c7c56'], [17, 2], false)), .014);
-  // stalls: back wall, roof behind it, low partitions and straw
-  const red = M(0xa8443c, { r: .85 }), trim = C.white;
-  box(29.3, 3.6, .25, red, -7.5, 1.8, -14.2);
-  for (let i = 0; i <= 27; i++) box(.05, 3.5, .03, M(0x8f3830, { r: .9 }), -21.7 + i * 1.05, 1.75, -14.06, scene, false);
-  box(29.6, .16, .4, trim, -7.5, 3.6, -14.15); const roof = box(30.4, .22, 5.4, M(0x5a4a44, { r: .9 }), -7.5, 4.55, -16.5); roof.rotation.x = .4;
-  const straw = std(speckTex('#e6c56a', ['#d4ae4c', '#f2d98a', '#c99f3e'], [2, 2], false));
-  for (const x of [-22, -18, -14, -10, -6, -2, 2, 7]) {
-    box(.14, 1.35, 4.7, C.wood, x, .68, -11.75); box(.2, 1.9, .2, trim, x, .95, -9.4); sph(.14, C.coral, x, 1.98, -9.4); addCol(x, -11.75, .2, 4.8);
+  // the barn: every wall and the roof is its own group, so that whatever stands in front of the camera can be hidden
+  const red = M(0xa8443c, { r: .85 }), dred = M(0x8f3830, { r: .9 }), trim = C.white, B = BARN, cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, bw = B.x1 - B.x0, bd = B.z1 - B.z0;
+  for (const k of ['front', 'back', 'left', 'right', 'roof']) barnParts[k] = group(0, 0, 0);
+  const { front, back, left, right, roof } = barnParts;
+  box(bw, 3.6, .25, red, cx, 1.8, B.z0, back); box(bw + .3, .16, .4, trim, cx, 3.6, B.z0 + .05, back);
+  for (let i = 0; i <= 32; i++) box(.05, 3.5, .03, dred, -21.7 + i * 1.05, 1.75, B.z0 + .14, back, false);
+  for (const x of [-22, -18, -14, -10, -6, -2, 2, 7, 12.4]) mesh(new THREE.SphereGeometry(.13, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffe2a0 }), clamp(x, -21.6, 12.4), 3.2, B.z0 + .3, back, false);
+  for (const [g, x, k] of [[left, B.x0, 1], [right, B.x1, -1]]) { box(.25, 3.6, bd, red, x, 1.8, cz, g); for (let i = 0; i < 9; i++) for (const e of [-1, 1]) box(.03, 3.5, .05, dred, x + e * .14, 1.75, B.z0 + .6 + i * 1.06, g, false); }
+  for (const [a, b] of [[B.x0, GATE_X - 2], [GATE_X + 2, DOOR_X - 1.7], [DOOR_X + 1.7, B.x1]]) {
+    box(b - a, 3.6, .25, red, (a + b) / 2, 1.8, B.z1, front); addCol((a + b) / 2, B.z1, b - a, .3); box(b - a, .4, .3, dred, (a + b) / 2, .2, B.z1);
+    for (let x = a + .5; x < b - .2; x += 1.05) box(.05, 3.5, .03, dred, x, 1.75, B.z1 + .14, front, false);
   }
-  flat(28.9, 4.7, -7.5, -11.75, straw, .02); addCol(-7.5, -14.2, 29.4, .6);
+  for (const [x, w, n] of [[GATE_X, 4, 'HOBUSED'], [DOOR_X, 3.4, 'TALL']]) {
+    box(w, .7, .25, red, x, 3.25, B.z1, front); for (const e of [-1, 1]) box(.2, 2.9, .4, trim, x + e * w / 2, 1.45, B.z1, front); box(w + .2, .16, .4, trim, x, 2.92, B.z1, front);
+    const t = plane(3.4, .7, textTex(480, 96, '#5a3a26', [{ t: n, f: '800 56px Unbounded, Arial Black, sans-serif', c: '#ffe9c8', y: 51 }])); t.position.set(x, 4.15, B.z1 + .75); front.add(t); for (const e of [-1, 1]) box(.1, .9, .1, C.wood, x + e * 1.4, 3.9, B.z1 + .68, front, false);
+  }
+  // sliding doors, pushed open
+  for (const x of [GATE_X - 3.15, GATE_X + 3.15, DOOR_X - 2.8]) { box(2, 2.8, .08, dred, x, 1.42, B.z1 + .24, front); for (const [w, h, px, py, r] of [[2, .13, 0, 2.7, 0], [2, .13, 0, .1, 0], [.13, 2.8, -.93, 1.42, 0], [.13, 2.8, .93, 1.42, 0], [.12, 3.1, 0, 1.42, .6], [.12, 3.1, 0, 1.42, -.6]]) box(w, h, .05, trim, x + px, py, B.z1 + .3, front, false).rotation.z = r; }
+  box(bw + .3, .16, .4, trim, cx, 3.6, B.z1, front);
+  const rm = M(0x5a4a44, { r: .9 }), ang = Math.atan(2.3 / (bd / 2));
+  for (const k of [-1, 1]) { const q = box(bw + 1, .2, bd / 2 / Math.cos(ang) + .7, rm, cx, 4.75, cz + k * (bd / 4 + .2), roof); q.rotation.x = k * ang; }
+  { const sh = new THREE.Shape(); sh.moveTo(-bd / 2, 0); sh.lineTo(0, 2.25); sh.lineTo(bd / 2, 0); for (const x of [B.x0 - .12, B.x1 - .12]) { const q = mesh(new THREE.ExtrudeGeometry(sh, { depth: .24, bevelEnabled: false }), red, x, 3.62, cz, roof); q.rotation.y = Math.PI / 2; } }
+  addCol(cx, B.z0, bw + .1, .6); addCol(B.x0, cz, .3, bd); addCol(B.x1, cz, .3, bd);
+  // inside: a paved aisle, low partitions and straw
+  const straw = std(speckTex('#e6c56a', ['#d4ae4c', '#f2d98a', '#c99f3e'], [2, 2], false));
+  for (const x of [-22, -18, -14, -10, -6, -2, 2, 7, 12.6]) {
+    box(.14, 1.35, 4.7, C.wood, x, .68, -26.75); box(.2, 1.9, .2, trim, x, .95, -24.4); sph(.14, C.coral, x, 1.98, -24.4); addCol(x, -26.75, .2, 4.8);
+  }
+  flat(28.9, 4.7, -7.5, -26.75, straw, .02); flat(bw, 5, cx, -21.95, std(speckTex('#b9a894', ['#a89680', '#cbbba6', '#9b8a75'], [12, 2], false)), .018);
+  // the bigger box for expecting mares: extra deep straw, a wide water trough and a warm lamp
+  flat(5.5, 4.7, 9.8, -26.75, straw, .02); box(2.2, .5, .55, C.wood, 9.8, .55, -28.7); box(2, .04, .42, M(0x4a9ccc, { r: .1 }), 9.8, .8, -28.7, scene, false);
+  { const st = [M(0xe6c65e, { r: 1 }), M(0xf2d98a, { r: 1 })]; [[7.6, -28.3], [12, -28.3], [12.1, -26.6], [7.5, -26.9], [12, -25.2]].forEach(([x, z], i) => sph(.5, st[i % 2], x, .05, z).scale.set(1.2, .5, 1)); }
+  matTex = canvasTex(640, 150, () => {}); { const m = plane(4.3, 1.01, matTex); m.position.set(9.8, 2.5, B.z0 + .18); back.add(m); }
+  for (const h of HORSES) addGate(h.x, -24.4, 3.76, -1);
+  addGate(9.8, -24.4, 5.36, -1); addGate(4.5, -24.4, 4.76, -1, .85);
+  addGate(GATE_X, PADDOCK.z1, 3.36, -1, 1.15); addGate(GATE_X, B.z1 + .1, 3.76, 1);
+  // an armful of hay is close at hand in the aisle too
+  { const hay = M(0xe0bd5a, { r: 1 }), band = M(0xb08a34); for (const [x, y] of [[-3.3, .4], [-1.7, .4], [-2.5, 1.2]]) { box(1.5, .8, .9, hay, x, y, -20.2); for (const e of [-1, 1]) box(.06, .82, .92, band, x + e * .4, y, -20.2, scene, false); } addCol(-2.5, -20.2, 3.2, 1); }
+  // the big paddock all horses share, and the path beside it
+  const K = PADDOCK;
+  railFence(K.x0, K.z1, GATE_X - 1.8, K.z1); railFence(GATE_X + 1.8, K.z1, K.x1, K.z1); railFence(K.x0, K.z1, K.x0, B.z1 + .2); railFence(K.x1, K.z1, K.x1, B.z1 + .2);
+  addCol((K.x0 + GATE_X - 1.8) / 2, K.z1, GATE_X - 1.8 - K.x0, .2); addCol((K.x1 + GATE_X + 1.8) / 2, K.z1, K.x1 - GATE_X - 1.8, .2);
+  for (const x of [K.x0, K.x1]) addCol(x, (K.z1 + B.z1) / 2, .2, B.z1 - K.z1);
+  for (const e of [-1, 1]) box(.24, 3.3, .24, C.wood, GATE_X + e * 1.8, 1.65, K.z1);
+  { const t = plane(3.9, .75, textTex(480, 96, '#5a3a26', [{ t: 'SUUR KOPPEL', f: '800 46px Unbounded, Arial Black, sans-serif', c: '#ffe9c8', y: 51 }])); t.material.side = THREE.DoubleSide; t.position.set(GATE_X, 3.35, K.z1); scene.add(t); }
+  flat(3.4, 10, GATE_X, -14.5, std(speckTex('#b89a70', ['#a88860', '#c9ac84', '#9c7c56'], [2, 5], false)), .011); flat(4.6, 11.2, DOOR_X, -14, std(speckTex('#b89a70', ['#a88860', '#c9ac84', '#9c7c56'], [2, 5], false)), .013);
+  box(3.2, .6, .8, C.steel, -4, .3, -18.7); box(3, .04, .62, M(0x4a9ccc, { r: .1 }), -4, .59, -18.7, scene, false); addCol(-4, -18.7, 3.3, .9);
+  for (const [x, z] of [[-19, -16.5], [-15, -12], [-2, -12.5], [-6, -16], [-17.5, -11], [-1.3, -17]]) { sph(.05, C.white, x, .13, z, scene, false); sph(.05, M(0xffc94a), x + .3, .12, z + .2, scene, false); sph(.05, M(0xff8fb3), x - .2, .12, z + .35, scene, false); }
+  // the bell that calls the horses in or out: one by the paddock gate, one in the aisle
+  for (const [x, z] of [[-12.7, -8.9], [-6.5, -20]]) { box(.14, 2.1, .14, C.wood, x, 1.05, z); box(.7, .12, .12, C.wood, x + .25, 2.05, z); const b = cyl(.07, .2, .28, M(0xffc94a, { r: .3, m: .6 }), x + .45, 1.78, z, scene, 16); sph(.05, C.dark, x + .45, 1.62, z, scene, false); addCol(x, z, .3, .3); }
   for (const h of HORSES) {
-    const hx = h.x; box(1.3, .5, .55, C.wood, hx, .55, -13.7); box(1.15, .04, .42, M(0x4a9ccc, { r: .1 }), hx, .8, -13.7, scene, false);
+    const hx = h.x; box(1.3, .5, .55, C.wood, hx, .55, -28.7); box(1.15, .04, .42, M(0x4a9ccc, { r: .1 }), hx, .8, -28.7, scene, false);
     const own = h.own ? S.myHorse : h.coat ? h : STEEDS.pahkel, o = Object.assign(makeHorse(own.coat, own.mane), h);
-    o.g.position.set(hx, 0, STALL_Z); o.signTex = canvasTex(400, 90, () => {});
-    const sg = plane(2.7, .6, o.signTex); sg.position.set(hx, 2.75, -14.03); scene.add(sg);
+    o.g.position.set(hx, 0, STALL_Z); o.signTex = canvasTex(400, 140, () => {});
+    const sg = plane(2.7, .945, o.signTex); sg.position.set(hx, 2.5, -29.02); barnParts.back.add(sg);
     o.el = petLabel('', h.own ? 'Sinu hobune' : 'Hobune'); o.bubbleEl = o.el.querySelector('.bubble');
     horses.push(o);
   }
   for (const f of FOAL_SLOTS) { const o = Object.assign(makeHorse('#8a5a3b', '#f7ead0'), f); o.g.position.set(f.x, 0, f.hz); o.el = petLabel('', 'Varss'); o.bubbleEl = o.el.querySelector('.bubble'); horses.push(o); }
   applyStalls(); buildMarket();
   // the lamb in its own pen
-  const ls = plane(2.7, .6, textTex(400, 90, '#5a3a26', [{ t: 'VILLU', f: '800 42px Unbounded, Arial Black, sans-serif', c: '#ffe9c8', y: 48 }])); ls.position.set(4.5, 2.75, -14.03); scene.add(ls);
-  railFence(2.1, -9.4, 6.9, -9.4); addCol(4.5, -9.4, 5, .2);
-  const lg = group(4.5, 0, -10.6), wool = M(0xfaf5ec, { r: 1 }), skin = M(0xe8cdb8, { r: .9 }), dk = M(0x2a211e);
+  const ls = plane(2.7, .945, textTex(400, 140, '#5a3a26', [{ t: 'VILLU', f: '800 42px Unbounded, Arial Black, sans-serif', c: '#ffe9c8', y: 48 }, { t: 'Poiss', f: '800 36px "Nunito Sans", sans-serif', c: '#9fd0ff', y: 98 }])); ls.position.set(4.5, 2.5, -29.02); barnParts.back.add(ls);
+  const lg = group(4.5, 0, -25.6), wool = M(0xfaf5ec, { r: 1 }), skin = M(0xe8cdb8, { r: .9 }), dk = M(0x2a211e);
   for (const [x, y, z, r] of [[0, .5, 0, .25], [.12, .56, .14, .17], [-.12, .56, .14, .17], [.12, .55, -.15, .18], [-.12, .55, -.15, .18], [0, .66, 0, .18]]) sph(r, wool, x, y, z, lg);
   const lh = new THREE.Group(); lh.position.set(0, .74, .3); lg.add(lh); sph(.13, skin, 0, 0, .05, lh).scale.set(.85, .95, 1.25); sph(.12, wool, 0, .09, -.03, lh);
   for (const s of [-1, 1]) { const e = sph(.06, skin, s * .16, .02, 0, lh, false); e.scale.set(1.5, .5, .8); e.rotation.z = -s * .4; sph(.02, dk, s * .08, .03, .16, lh, false); }
   sph(.018, M(0xe08a94), 0, -.03, .215, lh, false);
   const ll = [[.11, .14], [-.11, .14], [.11, -.14], [-.11, -.14]].map(([x, z]) => { const p = new THREE.Group(); p.position.set(x, .36, z); lg.add(p); cyl(.04, .035, .34, skin, 0, -.17, 0, p, 8); return p; });
   const lt = sph(.07, wool, 0, .55, -.28, lg);
-  lamb = { g: lg, head: lh, legs: ll, tail: lt, el: petLabel('Villu', 'Tall'), bubbleUntil: 0, next: 5, happyUntil: 0, tx: 4.5, tz: -10.6, wait: 2 };
+  lamb = { g: lg, head: lh, legs: ll, tail: lt, el: petLabel('Villu', 'Tall'), bubbleUntil: 0, next: 5, happyUntil: 0, tx: 4.5, tz: -25.6, wait: 2 };
   lamb.bubbleEl = lamb.el.querySelector('.bubble');
   // hay bales, tools and water
   const hay = M(0xe0bd5a, { r: 1 }), band = M(0xb08a34);
@@ -3718,7 +3865,7 @@ function buildStable() {
   });
   // yard fence, the gate back to town and trees
   const fx = STABLE.hw - .2, fz = STABLE.hd - .2;
-  railFence(-fx, fz, fx, fz); railFence(fx, fz, fx, -3); railFence(fx, -7.4, fx, -fz); railFence(8, -fz, fx, -fz);
+  railFence(-fx, fz, fx, fz); railFence(fx, fz, fx, -3); railFence(fx, -7.4, fx, -fz); railFence(8, -fz, fx, -fz); railFence(8, -fz, 8, BARN.z1); addCol(8, -18.15, .2, 2.7); addCol(17, -fz, 18, .2); addCol(-24, -fz, 4, .2);
   // the way to the farm next door
   flat(17, 3.6, 17.4, -6.6, std(speckTex('#b89a70', ['#a88860', '#c9ac84', '#9c7c56'], [9, 2], false)), .013);
   for (const z of [-3, -7.4]) box(.3, 3.2, .3, C.wood, fx, 1.6, z);
@@ -3726,11 +3873,11 @@ function buildStable() {
   for (const z of [-3, -7.4]) box(.3, 3.2, .3, C.wood, -fx, 1.6, z);
   const arch = plane(4.6, .9, textTex(480, 96, '#5a3a26', [{ t: 'MINU TALL', f: '800 52px Unbounded, Arial Black, sans-serif', c: '#ffe9c8', y: 51 }])); arch.material.side = THREE.DoubleSide; arch.position.set(-fx, 3.4, -5.2); arch.rotation.y = Math.PI / 2; scene.add(arch);
   for (const [x, z, s] of [[-22, 13.6, 1.1], [23, 13, 1.2], [23.5, 1, 1], [20, -13, 1.2]]) pine(x, z, s, true);
-  for (let i = 0; i < 80; i++) { const x = (rnd() - .5) * 130, z = -50 + rnd() * 110; if ((Math.abs(x) < 29 && Math.abs(z) < 21) || (x > 28 && x < 49 && z > -20 && z < 2)) continue; pine(x, z, 1 + rnd() * .8, false); }
+  for (let i = 0; i < 80; i++) { const x = (rnd() - .5) * 130, z = -50 + rnd() * 110; if ((Math.abs(x) < 29 && z > -35 && z < 21) || (x > 28 && x < 49 && z > -20 && z < 2)) continue; pine(x, z, 1 + rnd() * .8, false); }
 }
 function refreshHorse(h) {
   const d = h.own ? S.myHorse : h; if (h.key) { h.cm.color.setHex(cssHex(d.coat)); h.mm.color.setHex(cssHex(d.mane)); }
-  h.el.querySelector('.nm span').textContent = horseName(h); drawStallSign(h);
+  h.el.querySelector('.nm span').textContent = horseName(h); drawStallSign(h); drawMat();
 }
 // a saved horse is checked before use
 function cleanMyHorse() {
@@ -3741,7 +3888,12 @@ function cleanMyHorse() {
 }
 function parkHorses() {
   parkRiders(); if (S.hay) holdHay(0); careLog(); showLost();
-  for (const h of horses) { h.g.position.set(h.x, 0, homeZ(h)); h.g.rotation.set(0, 0, 0); h.v = h.y = h.vy = 0; h.path = null; h.turnHome = false; h.tack.visible = h.br.visible = false; }
+  for (const h of horses) { h.spot = null; h.hungry = h.waitSee = h.moved = false; }
+  for (const h of horses) {
+    if (isOut(h)) { const [x, z] = fieldSpot(h); h.g.position.set(x, 0, z); h.g.rotation.set(0, Math.random() * TAU, 0); h.grazeAt = clock.elapsedTime + 2 + Math.random() * 9; h.eatUntil = Math.random() < .5 ? clock.elapsedTime + 5 : 0; }
+    else { h.g.position.set(h.x, 0, homeZ(h)); h.g.rotation.set(0, 0, 0); }
+    h.v = h.y = h.vy = 0; h.path = null; h.turnHome = false; h.tack.visible = h.br.visible = false;
+  }
 }
 function neigh() { beep([720, 900, 820, 640, 520], .09, 'sawtooth', .025); }
 // ---- a horse nobody cares for three days in a row leaves the stable (hay, carrot, brushing or a clean stall all count as care)
@@ -3778,7 +3930,7 @@ function fetchNode() {
     ...S.lost.map(id => [horseName(horseById(id)), () => {
       if (S.money < FETCH_PRICE) return node(`Sul on praegu ${S.money} €, aga vaja on ${FETCH_PRICE} €. Raha saad trenni tehes, pitsasid vedades või talus.`, [['Lähen teenin raha!']]);
       const h = horseById(id); S.money -= FETCH_PRICE; S.lost = S.lost.filter(x => x !== id); caredToday(id);
-      const o = bondOf(id); o.b = Math.floor(o.b / 2); showLost(); renderHUD(); saveLocal(); neigh(); petSay(h, 'Ihahaa!'); toast(`${horseName(h)} on tagasi kodus!`, 'gold');
+      const o = bondOf(id); o.b = Math.floor(o.b / 2); showLost(); putHome(id); renderHUD(); saveLocal(); neigh(); petSay(h, 'Ihahaa!'); toast(`${horseName(h)} on tagasi kodus!`, 'gold');
       return S.lost.length ? fetchNode() : node(`${horseName(h)} on jälle oma boksis. Ta on natuke arglik, nii et ole temaga hell!`, [['Aitäh, Merike!']]);
     }]),
     ['Mõtlen veel'],
@@ -3810,7 +3962,7 @@ function buildMarket() {
 let penSig = '';
 function updateMarket(dt, t) {
   const l = offers(), sig = l.join();
-  if (sig !== penSig) { penSig = sig; pens.forEach((o, i) => { const k = l[i] || null; o.key = k; o.g.visible = !!k; if (!k) return; o.cm.color.setHex(cssHex(STEEDS[k].coat)); o.mm.color.setHex(cssHex(STEEDS[k].mane)); o.el.querySelector('.nm span').textContent = STEEDS[k].name; o.el.querySelector('small').textContent = `${STEEDS[k].price} €`; }); }
+  if (sig !== penSig) { penSig = sig; pens.forEach((o, i) => { const k = l[i] || null; o.key = k; o.g.visible = !!k; if (!k) return; o.cm.color.setHex(cssHex(STEEDS[k].coat)); o.mm.color.setHex(cssHex(STEEDS[k].mane)); o.el.querySelector('.nm span').textContent = STEEDS[k].name; o.el.querySelector('small').textContent = `${sexTxt(k)} · ${STEEDS[k].price} €`; }); }
   for (const o of pens) animHorse(o, dt, t);
 }
 function buyNode() {
@@ -3824,7 +3976,7 @@ function buyNode() {
 }
 function offerNode(k) {
   const n = herdName(k), p = buyPrice(k), was = !!S.sold[k];
-  return node(`${was ? `${n} mäletab sind ja hirnub rõõmsalt!` : `See on ${n}. ${steed(k).about}`} Hind on ${p} €.`, [
+  return node(`${was ? `${n} mäletab sind ja hirnub rõõmsalt!` : `See on ${n}. ${steed(k).about}`} Ta on ${sexOf(k) === 'p' ? 'poiss' : 'tüdruk'}. Hind on ${p} €.`, [
     [`Osta ${n} · ${p} €`, () => {
       const st = freeStall();
       if (!st) return node('Kõik boksid on täis! Müü enne mõni oma hobune, siis on uuele ruumi.', [['Selge!']]);
@@ -3841,22 +3993,24 @@ function moveIn(id, k, b) {
   S.stalls[id] = k; S.horses[id] = { b, fed: 0, brushed: 0 }; caredToday(id);
   // the new stall is clean and there is hay waiting on the first day
   if (!c.hay.includes(id)) c.hay.push(id); PILES.forEach((q, i) => { if (q.id === id && !c.poo.includes(i)) c.poo.push(i); });
-  h.g.position.set(h.x, 0, homeZ(h)); h.g.rotation.set(0, 0, 0); h.v = h.y = h.vy = 0; applyStalls(); return h;
+  applyStalls(); putHome(id); return h;
 }
 // ---- foals: two grown horses who trust the player become a pair and a foal arrives two mornings later
 function pairNode(h) {
-  const n = horseName(h), back = ['Olgu!', () => horseNode(h)];
+  const n = horseName(h), back = ['Olgu!', () => horseNode(h)], boy = sexOf(h.key) === 'p';
   if (S.foalWait) return node(S.foalWait.ready > S.day ? `Üks varss on juba tulemas! ${S.foalWait.by[0]} ja ${S.foalWait.by[1]} saavad varsa ${S.foalWait.ready - S.day === 1 ? 'homme' : 'kahe päeva pärast'}.` : 'Üks varss on kohe sündimas! Oota homseni.', [back]);
   if (bondOf(h.id).b < 20) return node(`${n} peab sind enne rohkem usaldama. Sööda ja harja teda iga päev, kuni sõprus on vähemalt 1/5.`, [back]);
   if (h.hz) return node(`${n} elab veel ema juures. Kui tallis on vaba boks, kolib ta hommikul sinna ja siis saab ta paarilise.`, [back]);
   if (nursing(h.id)) return node(`${n} hoolitseb praegu oma varsa eest. Oota, kuni varss oma boksi kolib!`, [back]);
-  const l = horses.filter(q => q !== h && !isGone(q.id) && !isFoal(q.key)), ok = l.filter(q => bondOf(q.id).b >= 20);
-  if (!ok.length) return node('Ka teine hobune peab sind usaldama. Sööda ja harja veel üht täiskasvanud hobust, kuni sõprus temaga on vähemalt 1/5.', [back]);
-  return node(`Kellega ${n} paari läheb? ${n} saab emaks ja varss hakkab elama tema boksis. Värvid saab varss mõlemalt vanemalt.`, [...ok.map(q => [horseName(q), () => {
+  const l = horses.filter(q => q !== h && !q.hz && !isGone(q.id) && !isFoal(q.key) && !nursing(q.id) && sexOf(q.key) !== sexOf(h.key)), ok = l.filter(q => bondOf(q.id).b >= 20);
+  if (!l.length) return node(`${n} on ${boy ? 'poiss, seega on tal vaja tüdrukut' : 'tüdruk, seega on tal vaja poissi'}. Sinu tallis pole praegu sobivat täiskasvanud hobust. Vaata Hobuselaadalt!`, [back]);
+  if (!ok.length) return node(`${n} on ${boy ? 'poiss, seega on tal vaja tüdrukut' : 'tüdruk, seega on tal vaja poissi'}. Sobivad: ${listNames(l.map(horseName))}. Aga enne pead paarilisega sõbraks saama! Sööda ja harja teda, kuni sõprus on vähemalt 1/5.`, [back]);
+  return node(`Kellega ${n} paari läheb? ${boy ? `${n} saab isaks ja paariline emaks.` : `${n} saab emaks.`} Ema kolib seniks varsaootel emade boksi. Värvid saab varss mõlemalt vanemalt.`, [...ok.map(q => [horseName(q), () => {
     const a = herdLook(h.key), b = herdLook(q.key), swap = Math.random() < .5;
-    S.foalWait = { ready: S.day + FOAL_DAYS, coat: (swap ? a : b).coat, mane: Math.random() < .25 ? pick(FOAL_MANES) : (swap ? b : a).mane, by: [n, horseName(q)], mom: h.key };
+    S.foalWait = { ready: S.day + FOAL_DAYS, coat: (swap ? a : b).coat, mane: Math.random() < .25 ? pick(FOAL_MANES) : (swap ? b : a).mane, by: [n, horseName(q)], mom: (boy ? q : h).key };
+    const mom = boy ? q : h; applyStalls(); sendHorse(mom.id, false, 1);
     petSay(h, 'Ihahaa!'); petSay(q, 'Ihahaa!'); neigh(); addXP(20); saveLocal();
-    return node(`${n} ja ${horseName(q)} on nüüd paar! Varss sünnib kahe päeva pärast. Hoolitse seni kõigi hobuste eest hästi.`, [['Nii põnev!']]);
+    return node(`${n} ja ${horseName(q)} on nüüd paar! ${horseName(mom)} läheb varsaootel emade boksi ja varss sünnib kahe päeva pärast. Hoolitse seni kõigi hobuste eest hästi.`, [['Nii põnev!']]);
   }]), back]);
 }
 // grown-up foals leave their mother's stall as soon as another one is free; the walk is shown when the player is in the stable
@@ -3865,8 +4019,8 @@ function moveOut() {
   for (const f of FOAL_SLOTS) {
     const k = S.stalls[f.id]; if (!k || isFoal(k) || isGone(f.id) || (ride && ride.id === f.id)) continue;
     const st = freeStall(); if (!st) break;
-    const b = bondOf(f.id).b; S.stalls[f.id] = null; delete S.horses[f.id];
-    const h = moveIn(st.id, k, b); h.walkFrom = f; out.push(k); if (S.loc === 'stable') startWalks(1);
+    const b = bondOf(f.id).b, q = horseById(f.id).g.position, live = S.loc === 'stable' ? { x: q.x, hz: q.z, live: true } : f; stayIn.add(st.id).add(baseOf(f.id)); S.stalls[f.id] = null; delete S.horses[f.id];
+    const h = moveIn(st.id, k, b); h.walkFrom = live; out.push(k); if (S.loc === 'stable') startWalks(1);
   }
   return out;
 }
@@ -3874,16 +4028,26 @@ function startWalks(wait) {
   for (const h of horses) {
     const f = h.walkFrom; if (!f) continue; h.walkFrom = null; if (isGone(h.id)) continue;
     h.g.position.set(f.x, 0, f.hz); h.g.rotation.set(0, 0, 0); h.walkAt = clock.elapsedTime + wait;
-    h.path = [[f.x, -7.7], [h.x, -7.7], [h.x, homeZ(h)]];
+    h.path = routeIn(h); h.goal = 'stall'; h.moved = true; h.waitSee = !f.live; // it waits until someone comes into the barn to watch
   }
 }
 function walkHome(h, dt, t) {
   if (h === ride || S.mode === 'horse' && h === panelHorse) { h.path = null; return; }
+  const p = h.g.position, me = player.char.position;
+  if (h.waitSee) { if (!inBarn(me)) return; h.waitSee = false; h.walkAt = t + 1; }
   if (t < h.walkAt) return;
-  const p = h.g.position, [x, z] = h.path[0], dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
-  if (d < .12) { p.x = x; p.z = z; h.path.shift(); if (!h.path.length) { h.path = null; h.v = 0; h.turnHome = true; petSay(h, 'Ihahaa!'); neigh(); toast(`${horseName(h)} on nüüd oma boksis!`, 'mint'); } return; }
+  // a grazing horse stops for anyone who comes to say hello, and every horse stands still while you talk to it
+  if (h.goal === 'graze' && Math.hypot(me.x - p.x, me.z - p.z) < 2.6 || S.mode === 'dialog' && h === talkHorse) { h.v = 0; return; }
+  const [x, z] = h.path[0], dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
+  if (d < .12) {
+    p.x = x; p.z = z; h.path.shift(); if (h.path.length) return;
+    h.path = null; h.v = 0;
+    if (h.goal === 'stall') { h.turnHome = true; if (h.hungry) { h.hungry = false; h.eatUntil = t + 9; petSay(h, 'Krõmps, krõmps!'); } if (h.moved) { h.moved = false; petSay(h, 'Ihahaa!'); neigh(); toast(`${horseName(h)} on nüüd oma boksis!`, 'mint'); } }
+    else { const eat = Math.random() < .65; h.grazeAt = t + 5 + Math.random() * 10; if (eat) h.eatUntil = t + 4 + Math.random() * 4; }
+    return;
+  }
   const a = Math.atan2(dx, dz), off = Math.abs(Math.atan2(Math.sin(a - h.g.rotation.y), Math.cos(a - h.g.rotation.y)));
-  h.g.rotation.y = lerpAngle(h.g.rotation.y, a, 1 - Math.exp(-dt * 4)); h.v = off > .5 ? .5 : 2;
+  h.g.rotation.y = lerpAngle(h.g.rotation.y, a, 1 - Math.exp(-dt * 4)); h.v = off > .5 ? .5 : h.goal === 'graze' ? 1.2 : 2.8;
   const st = Math.min(d, off > .5 ? 0 : h.v * dt); p.x += dx / d * st; p.z += dz / d * st;
 }
 // run something as soon as the player is walking around freely
@@ -3892,10 +4056,12 @@ function growNews(k, moved) {
   const f = S.foals[k]; if (!f) return; const n = f.name;
   sfx.level(); addXP(30); openSign('Merike', 'Helistab tallist', '#8a5a3b', 'M', node(moved ? `Tere, siin Merike! ${n} on suureks kasvanud ja ei mahu enam ema boksi. Tule talli ja vaata, kuidas ta oma boksi kolib!` : `Tere, siin Merike! ${n} on suureks kasvanud, aga kõik boksid on täis. Seni elab ta ema juures. Müü mõni hobune, siis kolib ${n} kohe vabasse boksi.`, [['Jee, nii tore!'], ['Kas ma saan temaga ratsutada?', () => node(`Jah! ${n} on nüüd täiskasvanud. Anna talle porgandit ja heina, siis võid sadulasse istuda.`, [['Lähen kohe!']])]]));
 }
-const foalTxt = k => isFoal(k) ? `Varss · kasvab ${foalAge(k)}/${GROW_DAYS}` : 'Hobune';
+const expects = k => !!(S.foalWait && k && S.foalWait.mom === k);
+const ownTxt = () => expects('my') ? 'Sinu hobune · ootab varssa' : 'Sinu hobune';
+const foalTxt = k => expects(k) ? 'Ootab varssa' : isFoal(k) ? `Varss, ${sexTxt(k).toLowerCase()} · kasvab ${foalAge(k)}/${GROW_DAYS}` : 'Hobune';
 // called every morning; returns the key of a newborn foal
 function checkFoal() {
-  showLost(); for (const h of horses) if (h.key && !h.own) h.el.querySelector('small').textContent = foalTxt(h.key);
+  showLost(); for (const h of horses) if (h.key) h.el.querySelector('small').textContent = h.own ? ownTxt() : foalTxt(h.key);
   const grown = FOAL_SLOTS.map(f => S.stalls[f.id]).filter(k => k && foalAge(k) === GROW_DAYS), moved = moveOut();
   for (const k of new Set([...grown, ...moved])) whenFree(() => growNews(k, moved.includes(k)));
   const w = S.foalWait; if (!w || w.ready > S.day) return null;
@@ -3903,13 +4069,13 @@ function checkFoal() {
   const mom = w.mom ? horses.find(q => q.key === w.mom && fits(q)) : horses.find(q => fits(q) && w.by.includes(horseName(q))) || horses.find(fits);
   if (!mom) return null; // she has run away: the foal comes when she is back
   let i = 1; while (S.foals['f' + i]) i++;
-  const k = 'f' + i, id = 'v_' + mom.id; S.foals[k] = { name: 'Varss', named: false, coat: w.coat, mane: w.mane, born: S.day, by: w.by }; S.foalWait = null;
+  const k = 'f' + i, id = 'v_' + mom.id; S.foals[k] = { name: 'Varss', named: false, sex: Math.random() < .5 ? 't' : 'p', coat: w.coat, mane: w.mane, born: S.day, by: w.by }; S.foalWait = null;
   S.stalls[id] = k; S.horses[id] = { b: 20, fed: 0, brushed: 0 };
-  const h = horseById(id); h.g.position.set(h.x, 0, homeZ(h)); h.g.rotation.set(0, 0, 0); h.v = h.y = h.vy = 0; applyStalls(); return k;
+  stayIn.add(mom.id); applyStalls(); return k;
 }
 function foalNews(k) {
   const f = S.foals[k]; if (!f) return;
-  sfx.level(); openSign('Merike', 'Helistab tallist', '#8a5a3b', 'M', node(`Tere, siin Merike. Mul on väga rõõmus uudis: öösel sündis varss! Tema vanemad on ${f.by[0]} ja ${f.by[1]}. Ta on ema boksis. Tule talli ja pane talle nimi!`, [
+  sfx.level(); openSign('Merike', 'Helistab tallist', '#8a5a3b', 'M', node(`Tere, siin Merike. Mul on väga rõõmus uudis: öösel sündis varss! Ta on ${sexOf(k) === 'p' ? 'poiss' : 'tüdruk'}. Tema vanemad on ${f.by[0]} ja ${f.by[1]}. Täna on ta koos emaga varsaootel emade boksis. Tule talli ja pane talle nimi!`, [
     ['Jee, ma kohe tulen!'],
     ['Kuidas varsa eest hoolitseda?', () => node(`Varss elab ema boksis. Kui annad emale heina ja hoiad boksi puhtana, on ka varsal kõht täis ja hea olla. Iga päevaga kasvab ta suuremaks. ${GROW_DAYS} päeva pärast on ta täiskasvanud, kolib vabasse boksi ja siis saad temaga ratsutada.`, [['Selge!']])],
   ]));
@@ -3947,7 +4113,9 @@ function growBond(h, n) {
   const o = bondOf(h.id), was = Math.floor(o.b / 20); o.b = Math.min(100, o.b + n);
   if (Math.floor(o.b / 20) > was) setTimeout(() => toast(`${horseName(h)} usaldab sind rohkem! ${hearts(o.b)}. Ta galopeerib nüüd kiiremini.`, 'gold'), 900);
 }
+let talkHorse = null;
 function horseNode(h) {
+  talkHorse = h;
   const o = bondOf(h.id), n = horseName(h), t = () => clock.elapsedTime;
   return node(pick([`${n} vaatab sulle otsa ja liigutab kõrvu.`, `${n} nuusutab uudishimulikult su taskut.`, `${n} on sind nähes rõõmus!`]), [
     [isFoal(h.key) ? 'Ratsuta (varss on veel väike)' : 'Ratsuta', () => { if (isFoal(h.key)) { const l = GROW_DAYS - foalAge(h.key); return node(`${n} on veel liiga väike, et teda ratsutada. Ta on suur ${l === 1 ? 'homme' : `${l} päeva pärast`}.`, [['Ootan ära!', () => horseNode(h)]]); } if (!h.own && o.b < 10) return node(`${n} ei tunne sind veel. Sööda või harja teda enne, siis saate tuttavaks.`, [['Olgu!', () => horseNode(h)]]); const need = needsCare(h.id); if (need) return node(`${n} ${need}. Enne ratsutamist tuleb tema eest hoolitseda! Hein on heinapallide juures.`, [['Teen kohe ära!']]); mount(h); return null; }],
@@ -3960,6 +4128,7 @@ function horseNode(h) {
       o.brushed = S.day; caredToday(h.id); player.brushUntil = t() + 3; growBond(h, 12); addXP(8); petSay(h, 'Pfrrr...'); toast(`${n} läigib nüüd nagu päike! +8 XP`, 'mint'); beep([500, 620, 500, 620], .12, 'sine', .03); return null;
     }],
     ['Silita', () => { player.brushUntil = t() + 1.6; h.eatUntil = t() + 1.4; growBond(h, 1); petSay(h, pick(HORSE_LINES)); neigh(); return null; }],
+    ...(!inField(h.g.position) ? [['Lase suurde koplisse', () => { sendHorse(h.id, true); neigh(); return null; }]] : []), ...(!atHome(h) ? [['Vii oma boksi', () => { sendHorse(h.id, false); return null; }]] : []),
     ...(h.own ? [['Muuda nime ja värvi', () => { closeDialog(); openHorsePanel(h); return null; }]] : S.foals[h.key] ? [['Muuda nime', () => { closeDialog(); openHorsePanel(h); return null; }]] : []),
     ...(isFoal(h.key) ? [] : [['Leia paariline, et saada varss', () => pairNode(h)]]),
     [`Müü hobune · ${sellPrice(h.id)} €`, () => sellNode(h)],
@@ -3979,7 +4148,7 @@ function openLamb() {
 // choosing your horse's name and colours, with the horse itself as the preview
 let panelHorse = null;
 function openHorsePanel(h) {
-  h = h || ownHorse(); if (!h) return; panelHorse = h; h.g.position.set(h.x, 0, homeZ(h));
+  h = h || ownHorse(); if (!h) return; panelHorse = h; h.path = null; h.v = 0;
   player.char.visible = false; // she would stand in front of the horse
   const f = !h.own; $('#horsePanel h2').textContent = f ? 'Pane varsale nimi!' : 'Sinu enda hobune!';
   for (const id of ['#hpCoat', '#hpMane']) $(id).parentElement.hidden = f;
@@ -3988,7 +4157,7 @@ function openHorsePanel(h) {
 function closeHorsePanel() {
   const h = panelHorse, v = $('#hpName').value.trim().slice(0, 14), d = h.own ? S.myHorse : S.foals[h.key], first = !d.named;
   d.name = v || (h.own ? 'Täht' : d.named ? d.name : 'Täpike'); d.named = true; if (!h.own) h.name = d.name;
-  refreshHorse(h); $('#horsePanel').hidden = true; S.mode = 'play'; player.char.visible = true; saveLocal();
+  refreshHorse(h); $('#horsePanel').hidden = true; S.mode = 'play'; player.char.visible = true; saveLocal(); if (!isOut(h) && !atHome(h)) sendHorse(h.id, false); h.grazeAt = clock.elapsedTime + 4;
   petSay(h, 'Ihahaa!'); neigh(); toast(h.own ? `Sinu hobuse nimi on ${d.name}. Mine tema juurde ja vali „Ratsuta“!` : `Sinu varsa nimi on ${d.name}!${first ? ' Hoolitse tema eest iga päev, siis kasvab ta suureks.' : ''}`, 'gold');
 }
 function markHorsePanel() { document.querySelectorAll('#horsePanel [data-h]').forEach(b => b.setAttribute('aria-pressed', String(S.myHorse[b.dataset.h] === b.dataset.val))); }
@@ -4007,7 +4176,7 @@ let ride = null;
 function mount(h) {
   if (S.job) { toast('Vii enne pitsad kohale!', ''); return; }
   if (S.hay) holdHay(0);
-  closeDialog(); ride = h; h.v = h.y = h.vy = 0; h.eatUntil = 0; h.tack.visible = h.br.visible = true; setProps(player.char, null);
+  closeDialog(); ride = h; h.path = null; h.turnHome = h.hungry = false; h.v = h.y = h.vy = 0; h.eatUntil = 0; h.tack.visible = h.br.visible = true; setProps(player.char, null);
   hurdles.forEach(o => { o.done = false; o.prev = null; });
   if (player.capMesh) player.capMesh.visible = false; player.helmet = riderHelmet(player.char, 0x2b2d42);
   S.mode = 'ride'; $('#prompt').hidden = true; $('#ridePanel').hidden = false; $('#act').textContent = 'Hüppa'; renderRide(); neigh();
@@ -4021,6 +4190,8 @@ function dismount() {
   h.v = h.y = h.vy = 0; h.g.position.y = 0; h.g.rotation.x = 0; h.tack.visible = h.br.visible = false;
   p.set(h.g.position.x + Math.cos(r) * 1.1, 0, h.g.position.z - Math.sin(r) * 1.1); player.char.rotation.x = 0; resolve(p, .32);
   S.mode = 'play'; $('#ridePanel').hidden = true; $('#act').textContent = 'E';
+  // in the barn it goes to its own stall, in the paddock it joins the others, elsewhere it waits for you
+  const id = baseOf(h.id); h.spot = null; h.grazeAt = clock.elapsedTime + 5; if (inBarn(h.g.position)) sendHorse(id, false, 1); else if (!S.outside.includes(id)) S.outside.push(id);
 }
 function rideJump() { const h = ride; if (S.mode !== 'ride' || !h || h.y > 0) return; if (h.v < 2) { if (clock.elapsedTime - (h.fastAt || -9) > .9) { toast('Võta enne hoogu sisse!', ''); return; } h.v = 4.6; } /* letting go of the joystick just before the jump is fine */ h.vy = 4.7; h.y = .01; beep([330, 494], .07, 'sine', .05); }
 function renderRide() { $('#act').style.opacity = 1; $('#rideCallTxt').textContent = riders.every(r => r.follow) ? 'Lase omaette' : 'Kutsu kaasa'; $('#rideTxt').textContent = `${horseName(ride)} · takistused ${hurdles.filter(o => o.done).length}/${hurdles.length}`; }
@@ -4057,18 +4228,20 @@ function cleanRound() {
 }
 function updateStable(dt, t) {
   const pp = player.char.position;
+  updateBarn(); updateGates(dt, t);
   for (const h of horses) {
+    roam(h, dt, t);
     if (h.path) walkHome(h, dt, t); else if (h.turnHome) { h.g.rotation.y = lerpAngle(h.g.rotation.y, 0, 1 - Math.exp(-dt * 3)); if (h === ride || Math.abs(Math.sin(h.g.rotation.y / 2)) < .01) h.turnHome = false; }
     animHorse(h, dt, t);
     // turn sideways while its colours are being chosen, then back to the front of the stall
-    if ((h.own || h === panelHorse) && h.g.position.z === homeZ(h) && h !== ride) h.g.rotation.y = lerpAngle(h.g.rotation.y, S.mode === 'horse' && h === panelHorse ? 1.15 : 0, 1 - Math.exp(-dt * 4));
+    if (S.mode === 'horse' && h === panelHorse) h.g.rotation.y = lerpAngle(h.g.rotation.y, 1.15, 1 - Math.exp(-dt * 4)); else if ((h.own || h === panelHorse) && atHome(h) && h !== ride && !h.path) h.g.rotation.y = lerpAngle(h.g.rotation.y, 0, 1 - Math.exp(-dt * 4));
     if (h !== ride && t > h.next) { h.next = t + 12 + Math.random() * 16; if (S.mode === 'play' && Math.hypot(pp.x - h.g.position.x, pp.z - h.g.position.z) < 9) petSay(h, pick(HORSE_LINES)); }
     if (h.bubbleUntil && t > h.bubbleUntil) { h.bubbleUntil = 0; h.bubbleEl.hidden = true; }
   }
   for (const o of hurdles) { o.fall = Math.max(0, o.fall - dt); o.down += ((o.fall > 0 ? 1 : 0) - o.down) * (1 - Math.exp(-dt * 8)); o.pole.position.set(0, .72 - .64 * o.down, .5 * o.down); o.pole.rotation.y = .25 * o.down; }
   updateRiders(dt, t); updateChores(dt, t); updateMarket(dt, t);
-  const l = lamb, lp = l.g.position, happy = l.happyUntil > t, close = Math.abs(pp.x - 4.5) < 3.2 && pp.z < -6.6;
-  if (close) { l.tx = clamp(pp.x + (pp.x > 5 ? -.95 : .95), 2.9, 6.1); l.tz = -10; } else if ((l.wait -= dt) < 0) { l.wait = 3 + Math.random() * 4; l.tx = 2.9 + Math.random() * 3.2; l.tz = -13 + Math.random() * 3; }
+  const l = lamb, lp = l.g.position, happy = l.happyUntil > t, close = Math.abs(pp.x - 4.5) < 3.2 && pp.z < -21.6;
+  if (close) { l.tx = clamp(pp.x + (pp.x > 5 ? -.95 : .95), 2.9, 6.1); l.tz = -25; } else if ((l.wait -= dt) < 0) { l.wait = 3 + Math.random() * 4; l.tx = 2.9 + Math.random() * 3.2; l.tz = -28 + Math.random() * 3; }
   const dx = l.tx - lp.x, dz = l.tz - lp.z, d = Math.hypot(dx, dz), go = d > .12;
   if (go) { lp.x += dx / d * 1.3 * dt; lp.z += dz / d * 1.3 * dt; }
   l.g.rotation.y = lerpAngle(l.g.rotation.y, go ? Math.atan2(dx, dz) : close ? Math.atan2(pp.x - lp.x, pp.z - lp.z) : l.g.rotation.y, 1 - Math.exp(-dt * 7));
@@ -4080,7 +4253,8 @@ function updateStable(dt, t) {
 function nearHorse(p, bd) {
   let best = nearChore(p); if (best) return best;
   if (p.x < -17.5 && p.z > -1.5 && p.z < 9.9) MARKET_Z.forEach((z, i) => { const d = Math.hypot(-19.5 - p.x, z - p.z); if (pens[i].key && d < 1.9 && d < bd) { bd = d; best = { type: 'sale', key: pens[i].key }; } });
-  for (const id of HORSES.map(h => h.id).filter(isGone)) { const d = Math.hypot(horseById(id).x - p.x, -9.2 - p.z); if (d < 1.9 && d < bd) { bd = d; best = { type: 'stall', id }; } }
+  for (const id of HORSES.map(h => h.id).filter(isGone)) { const d = Math.hypot(horseById(id).x - p.x, -24.2 - p.z); if (d < 1.9 && d < bd) { bd = d; best = { type: 'stall', id }; } }
+  if (inBarn(p)) for (const h of horses) { if (h.hz || isGone(h.id) || h === ride || atHome(h) || h.path) continue; const d = Math.hypot(h.x - p.x, -24.2 - p.z); if (d < 1.7 && d < bd) { bd = d; best = { type: 'away', h }; } }
   for (const h of horses) { if (isGone(h.id)) continue; const q = h.g.position, r = h.g.rotation.y, d = Math.min(Math.hypot(q.x - p.x, q.z - p.z), Math.hypot(q.x + Math.sin(r) * 1.2 - p.x, q.z + Math.cos(r) * 1.2 - p.z)); if (d < 1.9 && d < bd) { bd = d; best = { type: 'horse', h }; } }
   for (const r of riders) { const q = r.h.g.position, d = Math.hypot(q.x - p.x, q.z - p.z); if (d < 3 && d < bd) { bd = d; best = { type: 'rider', r }; } }
   const d = Math.hypot(lamb.g.position.x - p.x, lamb.g.position.z - p.z); if (d < 1.9 && d < bd) best = { type: 'lamb' };
@@ -4089,8 +4263,8 @@ function nearHorse(p, bd) {
 
 // ---------------------------------------------------------------- daily stable chores: hay and mucking out
 const CARED = [...HORSES.map(h => ({ id: h.id, x: h.x })), { id: 'villu', x: 4.5 }];
-const twoPiles = h => [{ id: h.id, x: h.x + 1.3, z: -10.5 }, { id: h.id, x: h.x - 1.3, z: -12.1 }];
-const PILES = [...HORSES.slice(0, 4).flatMap(twoPiles), { id: 'villu', x: 3.2, z: -9.95, s: .6 }, ...HORSES.slice(4).flatMap(twoPiles)]; // this order is kept in saved games
+const twoPiles = h => [{ id: h.id, x: h.x + 1.3, z: -25.5 }, { id: h.id, x: h.x - 1.3, z: -27.1 }];
+const PILES = [...HORSES.slice(0, 4).flatMap(twoPiles), { id: 'villu', x: 3.2, z: -24.95, s: .6 }, ...HORSES.slice(4).flatMap(twoPiles)]; // this order is kept in saved games
 const HAY_LOAD = 3;
 const hayHeaps = {}, pileMeshes = [];
 let hayMesh = null, fork = null;
@@ -4112,7 +4286,7 @@ function needsCare(id) {
 function buildChores() {
   const straw = [M(0xe6c65e, { r: 1 }), M(0xcfa844, { r: 1 })];
   for (const a of CARED) {
-    const v = a.id === 'villu', g = group(v ? 5.8 : a.x, 0, v ? -10.4 : -9.75), s = v ? .7 : 1; g.scale.setScalar(s);
+    const v = a.id === 'villu', g = group(v ? 5.8 : a.x, 0, v ? -25.4 : -24.75), s = v ? .7 : 1; g.scale.setScalar(s);
     sph(.42, straw[0], 0, .06, 0, g).scale.set(1.2, .5, .8);
     for (let i = 0; i < 16; i++) { const q = box(.5, .02, .025, straw[i % 2], (rnd() - .5) * .5, .12 + rnd() * .14, (rnd() - .5) * .35, g, false); q.rotation.set((rnd() - .5) * .8, rnd() * TAU, (rnd() - .5) * .9); }
     g.visible = false; hayHeaps[a.id] = g;
@@ -4142,10 +4316,10 @@ function takeHay() {
   holdHay(HAY_LOAD); sfx.good(); toast(`Võtsid sületäie heina. Sellest jätkub ${HAY_LOAD} loomale.`, 'mint');
 }
 function giveHay(id) {
-  const c = chores(); if (c.hay.includes(id) || S.hay < 1) return;
+  const c = chores(); if (c.hay.includes(id) || S.hay < 1) return; let came = false;
   c.hay.push(id); holdHay(choresLeft().hay ? S.hay - 1 : 0); addXP(5); beep([300, 260, 300], .1, 'square', .02);
-  if (id === 'villu') { lamb.happyUntil = clock.elapsedTime + 3; petSay(lamb, 'Mää! Hein!'); } else { const h = horseById(id); caredToday(id); h.eatUntil = clock.elapsedTime + 9; growBond(h, 3); petSay(h, 'Krõmps, krõmps!'); }
-  toast(`${careName(id)} sai värsket heina. +5 XP`, 'mint'); checkChores();
+  if (id === 'villu') { lamb.happyUntil = clock.elapsedTime + 3; petSay(lamb, 'Mää! Hein!'); } else { const h = horseById(id); caredToday(id); growBond(h, 3); if (atHome(h)) { h.eatUntil = clock.elapsedTime + 9; petSay(h, 'Krõmps, krõmps!'); } else if (h !== ride) { came = true; h.hungry = true; sendHorse(id, false); } }
+  toast(came ? `${careName(id)} tundis heina lõhna ja tuleb boksi sööma. +5 XP` : `${careName(id)} sai värsket heina. +5 XP`, 'mint'); checkChores();
 }
 function cleanPile(i) {
   const c = chores(); if (c.poo.includes(i)) return;
@@ -4162,7 +4336,7 @@ function checkChores() {
 // what is there to do right where the player stands
 function nearChore(p) {
   const c = chores(); let best = null, bd = 1.35;
-  if (S.hay > 0 && p.z < -7.4) for (const a of CARED) if (!isGone(a.id) && !c.hay.includes(a.id) && Math.abs(p.x - a.x) < 1.95) return { type: 'hay', id: a.id };
+  if (S.hay > 0 && inBarn(p) && p.z < -22.2) for (const a of CARED) if (!isGone(a.id) && !c.hay.includes(a.id) && Math.abs(p.x - a.x) < 1.95) return { type: 'hay', id: a.id };
   PILES.forEach((q, i) => { if (isGone(q.id) || c.poo.includes(i)) return; const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < bd) { bd = d; best = { type: 'poo', i }; } });
   return best;
 }
@@ -4966,7 +5140,7 @@ function travel(to, opts = {}) {
   }
   else if (to === 'stable') {
     const first = !S.visited.includes('stable'); if (first) { S.visited.push('stable'); addXP(40); }
-    setTimeout(() => toast(first ? 'See on sinu enda tall! Tutvu oma hobusega! Iga päev vajavad loomad heina ja puhast boksi.' : S.lost.length ? `Oled tallis. Mõni boks on tühi: ${listNames(S.lost.map(id => horseName(horseById(id))))}. Räägi Merikesega!` : 'Oled tallis. Hobused ootavad sind!', first ? 'gold' : 'mint'), 500);
+    setTimeout(() => toast(first ? 'See on sinu enda tall! Hobused jalutavad suures koplis ja igaühel on punases tallis oma boks. Tutvu oma hobusega!' : S.lost.length ? `Oled tallis. Mõni boks on tühi: ${listNames(S.lost.map(id => horseName(horseById(id))))}. Räägi Merikesega!` : horses.some(isOut) ? 'Oled tallis. Hobused jalutavad suures koplis, nende boksid on punases tallis.' : 'Oled tallis. Hobused ootavad sind oma boksides!', first ? 'gold' : 'mint'), 500);
   }
   else if (to === 'out' && !S.beenOut) { S.beenOut = true; setTimeout(() => toast('Oled õues! Tänava ääres on jõusaal, sinu kodu ja sõprade majad. Keskel on park ja bussipeatus. Sinu tall on kodu juures sildi TALL taga.', 'gold'), 500); }
   else if (to === 'fashion') toast('Moemaja Sära: garderoob ja lava on taga, eesriide taga!', 'gold');
@@ -5172,7 +5346,7 @@ function wake() {
     if (missed) for (const h of HORSES) { const o = bondOf(h.id); o.b = Math.max(0, o.b - 4); }
     if (!left.length) setTimeout(() => toast(risk.length ? `Hoiatus! ${listNames(risk)} on juba kaks päeva hooleta. Kui sa täna ${risk.length > 1 ? 'nende' : 'tema'} eest ei hoolitse, ${risk.length > 1 ? 'jooksevad nad' : 'jookseb ta'} ära!` : missed ? 'Eile jäid tallis tööd tegemata ja hobused igatsesid sind. Vii neile täna heina ja korista boksid!' : 'Tallis ootavad tänased tööd: vii loomadele heina ja korista boksid.', missed ? '' : 'mint'), 3200);
   }
-  const foal = checkFoal(); if (foal) whenFree(() => foalNews(foal));
+  stayIn.clear(); const foal = checkFoal(); morningOut(); if (foal) whenFree(() => foalNews(foal));
   maybeInvite();
 }
 
@@ -5539,6 +5713,9 @@ STATIONS.push({ id: 'hotTub', loc: 'spa', name: 'Mullivann', ax: 8.5, az: 5.2, u
 STATIONS.push({ id: 'spaChair', loc: 'spa', name: 'Lamamistool', ax: -13, az: 7.3, ux: -13, uz: 8.5, ur: Math.PI, special: 'sit', verb: 'Puhka' });
 STATIONS.push({ id: 'toStable', loc: 'out', name: 'Minu tall', ax: 11, az: -.3, special: 'toStable', verb: 'Mine talli' });
 STATIONS.push({ id: 'hayPile', loc: 'stable', name: 'Heinapallid', ax: 12, az: -11.4, special: 'takeHay', verb: 'Võta heina' });
+STATIONS.push({ id: 'hayAisle', loc: 'stable', name: 'Heinapallid', ax: -2.5, az: -21.2, special: 'takeHay', verb: 'Võta heina' });
+STATIONS.push({ id: 'bellOut', loc: 'stable', name: 'Tallikell', ax: -12.7, az: -8.1, special: 'bell', verb: 'Helista kella' });
+STATIONS.push({ id: 'bellIn', loc: 'stable', name: 'Tallikell', ax: -6.5, az: -20.9, special: 'bell', verb: 'Helista kella' });
 STATIONS.push({ id: 'toFarm', loc: 'stable', name: 'Päikese talu', ax: 24.4, az: -5.2, special: 'toFarm', verb: 'Mine tallu' });
 STATIONS.push({ id: 'farmGate', loc: 'farm', name: 'Värav', ax: -22.6, az: -2.4, special: 'toStable', verb: 'Mine talli' });
 for (const k in PENS) STATIONS.push({ id: 'feed_' + k, loc: 'farm', name: PENS[k].name, ax: PENS[k].gate, az: -4.6, special: 'feed', kind: k, verb: 'Anna süüa' });
@@ -5917,11 +6094,11 @@ const TALK = {
     ['Aitäh, Leenu!'],
   ]),
   merike: () => node(pick(['Tere! Mina olen Merike ja aitan sul talli hoida. Millega saan aidata?', 'Hobused on täna heas tujus. Mida soovid teada?']), [
-    ['Mida ma täna tallis tegema pean?', () => { const l = choresLeft(); return node(choresDone() ? 'Kõik on tehtud, väga tubli! Homme on jälle uus päev ja uued tööd.' : `Iga päev tuleb teha kaks asja. Võta siit pallide juurest heina ja vii see loomadele: veel ${l.hay}. Siis korista boksidest kaka ära: veel ${l.poo}. Kui kõik on tehtud, saad 6 €.`, [['Hakkan pihta!']]); }],
+    ['Mida ma täna tallis tegema pean?', () => { const l = choresLeft(); return node(choresDone() ? 'Kõik on tehtud, väga tubli! Homme on jälle uus päev ja uued tööd.' : `Iga päev tuleb teha kaks asja. Võta heinapallide juurest heina ja vii see talli loomade boksidesse: veel ${l.hay}. Siis korista boksidest kaka ära: veel ${l.poo}. Kui kõik on tehtud, saad 6 €.`, [['Hakkan pihta!']]); }],
     ...(S.lost.length ? [['Too minu hobune tagasi!', () => fetchNode()]] : []),
     ['Soovin hobust osta', () => buyNode()],
     ['Soovin hobust müüa', () => sellListNode()],
-    ['Kuidas ma varsa saan?', () => node('Vaja on kahte täiskasvanud hobust, kes sind usaldavad (sõprus vähemalt 1/5). Mine selle hobuse juurde, kes saab emaks, ja vali „Leia paariline“. Varss sünnib kahe päeva pärast ja elab ema boksis, kuni ta on suur.', [['Lähen proovin!']])],
+    ['Kuidas ma varsa saan?', () => node('Vaja on täiskasvanud poissi ja tüdrukut, kes sind usaldavad (sõprus vähemalt 1/5). Boksi sildilt näed, kes on kes. Mine ühe juurde ja vali „Leia paariline“. Ema ootab varssa eraldi suures boksis. Varss sünnib kahe päeva pärast ja elab emaga koos, kuni ta on suur.', [['Lähen proovin!']])],
     ['Mis juhtub, kui ma hobuste eest ei hoolitse?', () => node('Iga hobune vajab hoolt iga päev: heina, porgandit, harjamist või puhast boksi. Kui üks hobune jääb kolm päeva järjest hooleta, jookseb ta ära. Teised jäävad alles, kui nende eest hoolitsed. Hommikul enne viimast päeva hoiatan sind!', [['Hoolitsen kõigi eest!']])],
     ['Kuidas ma ratsutan?', () => node('Mine hobuse juurde ja vali „Ratsuta“. Siis juhi hobust nagu ennast. Shift paneb ta galopeerima ja tühik hüppama. E-ga tuled maha.', [['Proovin ära!']])],
     ['Kuidas ma hobustega sõbraks saan?', () => node('Sööda ja harja neid iga päev. Mida rohkem hobune sind usaldab, seda kiiremini ta galopeerib. Võõras hobune laseb selga alles siis, kui oled teda söötnud või harjanud.', [['Selge!']])],
@@ -6035,6 +6212,7 @@ function special(st) {
     case 'slide': startSlide(st.slide); break;
     case 'leil': throwLeil(); break;
     case 'takeHay': takeHay(); break;
+    case 'bell': openBell(); break;
     case 'sleepbag': friendSleep(); break;
     case 'friendCake': friendCakeAction(); break;
     case 'gifts': if (S.party.gifts > 0) giftAction(); break;
@@ -6246,6 +6424,7 @@ function interact() {
   else if (near.type === 'host') openHost();
   else if (near.type === 'deliver') deliver();
   else if (near.type === 'horse') openHorse(near.h);
+  else if (near.type === 'away') { sendHorse(near.h.id, false); neigh(); toast(`${horseName(near.h)} kuulis sind ja tuleb oma boksi.`, 'mint'); }
   else if (near.type === 'lamb') openLamb();
   else if (near.type === 'stall') openEmptyStall(near.id);
   else if (near.type === 'sale') openSign(herdName(near.key), 'Hobuselaat', herdLook(near.key).coat, herdName(near.key)[0].toUpperCase(), offerNode(near.key));
@@ -6286,6 +6465,7 @@ function promptText(nr) {
   if (nr.type === 'pal') return `Räägi: ${nr.p.name}`;
   if (nr.type === 'hay') return `Anna heina · ${careName(nr.id)}`;
   if (nr.type === 'sale') return `Vaata lähemalt · ${herdName(nr.key)}`;
+  if (nr.type === 'away') return `Kutsu ${horseName(nr.h)} oma boksi`;
   if (nr.type === 'stall') return !S.stalls[nr.id] ? 'Osta siia hobune · Vaba boks' : `Tühi boks · ${horseName(horseById(nr.id))}`;
   if (nr.type === 'poo') return `Korista kaka ära · ${careName(PILES[nr.i].id)}`;
   if (nr.type === 'guest') return `Räägi: ${nr.g.name}`;
@@ -6306,7 +6486,7 @@ function hitWalls(p, r) {
       if (ox < oz) p.x += Math.sign(p.x - c.x || 1) * ox; else p.z += Math.sign(p.z - c.z || 1) * oz;
     } else { const d = Math.sqrt(d2); p.x += dx / d * (r - d); p.z += dz / d * (r - d); }
   }
-  p.x = clamp(p.x, -room.hw + .4, room.hw - .4); p.z = clamp(p.z, -room.hd + .4, room.hd - .4);
+  p.x = clamp(p.x, -room.hw + .4, room.hw - .4); p.z = clamp(p.z, -(room.back || room.hd) + .4, room.hd - .4);
 }
 function resolve(p, r) {
   hitWalls(p, r);
@@ -6319,7 +6499,7 @@ function resolve(p, r) {
     const dx = p.x - n.char.position.x, dz = p.z - n.char.position.z, d = Math.hypot(dx, dz), rr = r + .28;
     if (d < rr && d > 1e-4) { p.x += dx / d * (rr - d); p.z += dz / d * (rr - d); }
   }
-  p.x = clamp(p.x, -room.hw + .4, room.hw - .4); p.z = clamp(p.z, -room.hd + .4, room.hd - .4);
+  p.x = clamp(p.x, -room.hw + .4, room.hw - .4); p.z = clamp(p.z, -(room.back || room.hd) + .4, room.hd - .4);
 }
 
 // ---------------------------------------------------------------- confetti
@@ -6573,13 +6753,13 @@ function updateLabels() {
   if (S.loc === 'shop') place(cashier.el, cashier.char.position.x, 2.05, cashier.char.position.z);
   if (host) { if (S.loc === 'friend') place(host.el, host.char.position.x, 2.05, host.char.position.z); else host.el.hidden = true; }
   const inStable = S.loc === 'stable';
-  for (const h of horses) if (inStable && h !== ride && h.g.visible) place(h.el, h.g.position.x + Math.sin(h.g.rotation.y) * 1.1, 2.75, h.g.position.z + Math.cos(h.g.rotation.y) * 1.1); else h.el.hidden = true;
+  for (const h of horses) if (inStable && h !== ride && h.g.visible && inBarn(h.g.position) === inBarn(pp)) place(h.el, h.g.position.x + Math.sin(h.g.rotation.y) * 1.1, 2.75 * h.g.scale.x, h.g.position.z + Math.cos(h.g.rotation.y) * 1.1); else h.el.hidden = true;
   for (const r of riders) if (inStable) place(r.el, r.ch.position.x, r.ch.position.y + 2.05, r.ch.position.z); else r.el.hidden = true;
   for (const b of beasts) { const q = b.g.position; if (S.loc === 'farm' && (b.bubbleUntil || Math.hypot(pp.x - q.x, pp.z - q.z) < (pals.length ? 1.9 : 3.6))) place(b.el, q.x, b.h, q.z); else b.el.hidden = true; }
   for (const p of pals) place(p.el, p.ch.position.x, p.ch.position.y + (p.seated ? 1.65 : 2.05), p.ch.position.z);
   for (const g of rp.girls.values()) if (g.here) place(g.el, g.ch.position.x, g.ch.position.y + 2.05, g.ch.position.z); else g.el.hidden = true;
   if (rp.meEl) { if (rp.meBubble) place(rp.meEl, pp.x, pp.y + 2.05, pp.z); else rp.meEl.hidden = true; }
-  if (inStable) place(lamb.el, lamb.g.position.x, 1.25, lamb.g.position.z); else lamb.el.hidden = true;
+  if (inStable && inBarn(pp)) place(lamb.el, lamb.g.position.x, 1.25, lamb.g.position.z); else lamb.el.hidden = true;
   for (const g of guests) { if (home) place(g.el, g.char.position.x, 2.05 + (g.act === 'sit' && g.arrived ? -.4 : 0), g.char.position.z); else g.el.hidden = true; }
   for (const n of npcs) {
     if (n.loc !== S.loc || !n.char.visible) { n.el.hidden = true; continue; }
@@ -6615,7 +6795,7 @@ function updateCamera(dt, t) {
     if (S.show) { dist = 6.5; hgt = 1.4; ty = p.y + 1.0; }
     if (S.loc === 'spa') { hgt = Math.max(hgt, 6); if (S.mode === 'slide') { dist = 9; hgt = 5; } if (S.mode === 'massage') { dist = 5.5; hgt = 4; } }
     if (S.mode === 'ride') { ty = 1.7; dist = Math.max(dist, 11); hgt = Math.max(hgt, 6.6); }
-    if (S.mode === 'horse') { tx = panelHorse ? panelHorse.x : -12; ty = .2; tz = -10.8; dist = 5.6; hgt = 2.6; }
+    if (S.mode === 'horse') { const q = panelHorse.g.position; tx = q.x; ty = .2; tz = q.z + .6; dist = 5.6; hgt = 2.6; }
     if (S.loc === 'home') { dist = Math.min(dist, 8); hgt = Math.min(hgt, 5.6); }
     if (S.loc === 'out') { dist = Math.max(dist, 11); hgt = Math.max(hgt, 9); }
     if (S.mode === 'sleep') { dist = 5.5; hgt = 4.2; }
@@ -6727,7 +6907,7 @@ function restore(d) {
   for (const k in d.q || {}) if (quests[k]) Object.assign(quests[k], d.q[k]);
   if (['exercise', 'dialog', 'end', 'sleep', 'sit', 'race', 'results', 'bus', 'show', 'invite', 'design', 'horse', 'ride', 'slide', 'massage', 'real'].includes(S.mode)) S.mode = 'play';
   S.party = null; S.invite = null; S.sleepover = false;
-  if (!d.S.stalls) { S.stalls = null; S.sold = null; } if (!d.S.foals) { S.foals = {}; S.foalWait = null; }
+  if (!d.S.stalls) { S.stalls = null; S.sold = null; } if (!d.S.outside) S.outside = null; if (!d.S.sex) S.sex = null; if (!d.S.foals) { S.foals = {}; S.foalWait = null; }
   cleanMyHorse(); applyStalls(); S.hay = 0;
   S.show = null;
   S.job = null; S.movie = null; S.order = null; S.popcorn = false;
